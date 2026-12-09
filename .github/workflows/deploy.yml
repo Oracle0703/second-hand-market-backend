@@ -20,11 +20,16 @@ jobs:
   build:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.repository == 'Oracle0703/second-hand-market-backend')
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
       image: ${{ steps.release.outputs.image }}
+      image_digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +45,8 @@ jobs:
             [[ '${{ inputs.revision }}' =~ ^[0-9a-f]{40}$ ]]
             git fetch origin main
             git merge-base --is-ancestor "$release_id" origin/main
+          else
+            test "$release_id" = "$(git rev-parse origin/main)"
           fi
           image_name="ghcr.io/${GITHUB_REPOSITORY,,}/api"
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
@@ -71,14 +78,66 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      - id: image
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: backend/Dockerfile
           push: true
           tags: ${{ steps.release.outputs.image }}
 
+  staging:
+    if: github.event_name == 'workflow_run'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 22
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.release_id }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-${{ needs.build.outputs.release_id }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install staging publisher
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: \
+            alibabacloud-oss-v2==1.4.2 aliyun-python-sdk-core==2.16.1 aliyun-python-sdk-ecs==4.24.83
+      - name: Test release and receipt validation
+        run: python -m unittest discover -s deploy/staging/tests
+      - name: Check current main before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.build.outputs.release_id }}
+        run: |
+          test "$RELEASE_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+      - name: Obtain temporary staging credentials
+        uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6 # v1.1.0
+        with:
+          oidc-provider-arn: ${{ vars.STAGING_OIDC_PROVIDER_ARN }}
+          role-to-assume: ${{ vars.STAGING_ROLE_ARN }}
+          role-session-name: furniture-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish via OSS and verify Cloud Assistant receipt
+        env:
+          OSS_BUCKET: ${{ vars.STAGING_OSS_BUCKET }}
+          COMMAND_ID: ${{ vars.STAGING_COMMAND_ID }}
+          INSTANCE_ID: ${{ vars.STAGING_INSTANCE_ID }}
+          RELEASE_SHA: ${{ needs.build.outputs.release_id }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+        run: python deploy/staging/publish.py
+
   deploy:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     environment: ${{ github.event_name == 'workflow_dispatch' && 'production' || 'staging' }}
