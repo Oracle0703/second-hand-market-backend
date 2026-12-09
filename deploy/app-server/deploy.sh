@@ -147,6 +147,9 @@ if [ -z "$previous_image" ] && [ -n "$legacy_compose_file" ]; then
 fi
 compose up -d --no-deps --force-recreate --wait --wait-timeout 90 api
 health "http://127.0.0.1:$API_HOST_PORT/healthz"
+if [ "${REQUIRE_READY:-false}" = true ]; then
+  health "http://127.0.0.1:$API_HOST_PORT/readyz"
+fi
 frontend_switched=true
 switch_frontend "releases/$release_id"
 compose up -d --no-deps --force-recreate --wait --wait-timeout 90 web

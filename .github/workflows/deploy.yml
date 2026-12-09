@@ -1,4 +1,5 @@
 name: Deploy
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Production • {0}', inputs.revision) || format('Staging • {0}', github.event.workflow_run.head_sha) }}
 
 on:
   workflow_run:
@@ -8,32 +9,33 @@ on:
   workflow_dispatch:
     inputs:
       revision:
-        description: Full commit SHA previously validated by CI
+        description: Full commit SHA of a successful furniture staging release
         required: true
         type: string
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   build:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       github.repository == 'Oracle0703/second-hand-market-backend')
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.repository == 'Oracle0703/second-hand-market-backend'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
-      image: ${{ steps.release.outputs.image }}
       image_digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.revision || github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
       - id: release
@@ -41,13 +43,7 @@ jobs:
         shell: bash
         run: |
           release_id=$(git rev-parse HEAD)
-          if [ "$GITHUB_EVENT_NAME" = 'workflow_dispatch' ]; then
-            [[ '${{ inputs.revision }}' =~ ^[0-9a-f]{40}$ ]]
-            git fetch origin main
-            git merge-base --is-ancestor "$release_id" origin/main
-          else
-            test "$release_id" = "$(git rev-parse origin/main)"
-          fi
+          test "$release_id" = "$(git rev-parse origin/main)"
           image_name="ghcr.io/${GITHUB_REPOSITORY,,}/api"
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
           echo "image=$image_name:$release_id" >> "$GITHUB_OUTPUT"
@@ -70,7 +66,7 @@ jobs:
           name: frontend-${{ steps.release.outputs.release_id }}
           path: frontend-${{ steps.release.outputs.release_id }}.tar.gz
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
       - uses: docker/login-action@v3
         with:
@@ -114,7 +110,7 @@ jobs:
           python -m pip install --disable-pip-version-check --only-binary=:all: \
             alibabacloud-oss-v2==1.4.2 aliyun-python-sdk-core==2.16.1 aliyun-python-sdk-ecs==4.24.83
       - name: Test release and receipt validation
-        run: python -m unittest discover -s deploy/staging/tests
+        run: python -m unittest discover -s deploy/oss/tests
       - name: Check current main before publishing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -129,74 +125,110 @@ jobs:
           role-session-name: furniture-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Publish via OSS and verify Cloud Assistant receipt
         env:
+          DEPLOY_ENV: staging
           OSS_BUCKET: ${{ vars.STAGING_OSS_BUCKET }}
           COMMAND_ID: ${{ vars.STAGING_COMMAND_ID }}
           INSTANCE_ID: ${{ vars.STAGING_INSTANCE_ID }}
           RELEASE_SHA: ${{ needs.build.outputs.release_id }}
           IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
-        run: python deploy/staging/publish.py
+        run: python deploy/oss/publish.py
+      - name: Preserve the verified staging receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-receipt-${{ needs.build.outputs.release_id }}
+          path: staging-receipt.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
-  deploy:
-    if: github.event_name == 'workflow_dispatch'
-    needs: build
+  promotion:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'workflow_dispatch' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.lookup.outputs.run_id }}
+      image_digest: ${{ steps.verify.outputs.image_digest }}
+      frontend_sha256: ${{ steps.verify.outputs.frontend_sha256 }}
+    steps:
+      # Run the trusted workflow revision, never scripts from the requested release.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Find successful staging run for this SHA
+        id: lookup
+        env:
+          REVISION: ${{ inputs.revision }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 deploy/oss/promotion.py
+          git merge-base --is-ancestor "$REVISION" HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging-receipt-${{ inputs.revision }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.lookup.outputs.run_id }}
+          path: verified-release
+      - name: Verify release identity for approval
+        id: verify
+        env:
+          REVISION: ${{ inputs.revision }}
+          RUN_ID: ${{ steps.lookup.outputs.run_id }}
+        run: |
+          receipt=verified-release/staging-receipt.json
+          jq -e --arg sha "$REVISION" --arg run "$RUN_ID" \
+            '.sha == $sha and .run_id == $run and
+             (.digest | test("^sha256:[0-9a-f]{64}$")) and
+             (.frontend_sha256 | test("^[0-9a-f]{64}$"))' "$receipt" >/dev/null
+          jq -r '"image_digest=\(.digest)\nfrontend_sha256=\(.frontend_sha256)"' "$receipt" >> "$GITHUB_OUTPUT"
+          echo "Verified staging [run $RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID) at $REVISION" >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: promotion
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 22
     concurrency:
-      group: deploy-${{ github.event_name == 'workflow_dispatch' && 'production' || 'staging' }}
+      group: deploy-production
       cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.build.outputs.release_id }}
-
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: frontend-${{ needs.build.outputs.release_id }}
-
-      - uses: webfactory/ssh-agent@v0.9.0
+          name: frontend-${{ inputs.revision }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.promotion.outputs.run_id }}
+      - uses: actions/setup-python@v5
         with:
-          ssh-private-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
-
-      - name: Configure pinned SSH host key
-        env:
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          python-version: '3.12'
+      - name: Install publisher
         run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Upload deployment files and frontend release
+          python -m pip install --disable-pip-version-check --only-binary=:all: \
+            alibabacloud-oss-v2==1.4.2 aliyun-python-sdk-core==2.16.1 aliyun-python-sdk-ecs==4.24.83
+      - name: Obtain temporary production credentials after approval
+        uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6 # v1.1.0
+        with:
+          oidc-provider-arn: ${{ vars.PRODUCTION_OIDC_PROVIDER_ARN }}
+          role-to-assume: ${{ vars.PRODUCTION_ROLE_ARN }}
+          role-session-name: furniture-prod-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Promote approved artifacts via OSS and check production receipt
         env:
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
-          DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          API_HOST_PORT: ${{ vars.API_HOST_PORT || '8080' }}
-          WEB_HOST_PORT: ${{ vars.WEB_HOST_PORT }}
-          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME }}
-          RELEASE_ID: ${{ needs.build.outputs.release_id }}
-        run: |
-          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_PORT" && test -n "$DEPLOY_ROOT" && test -n "$DEPLOY_USER" && test -n "$COMPOSE_PROJECT_NAME" && test -n "$WEB_HOST_PORT"
-          rsync -az --delete -e "ssh -p $DEPLOY_PORT" deploy/app-server/ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/deploy/"
-          scp -P "$DEPLOY_PORT" "frontend-$RELEASE_ID.tar.gz" "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_ROOT/incoming/$RELEASE_ID.tar.gz"
-
-      - name: Activate release
-        env:
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
-          DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          API_HOST_PORT: ${{ vars.API_HOST_PORT || '8080' }}
-          WEB_HOST_PORT: ${{ vars.WEB_HOST_PORT }}
-          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME }}
-          API_RUNTIME_HOST_PATH: ${{ vars.API_RUNTIME_HOST_PATH }}
-          API_RUNTIME_CONTAINER_PATH: ${{ vars.API_RUNTIME_CONTAINER_PATH }}
-          API_NETWORK_NAME: ${{ vars.API_NETWORK_NAME }}
-          API_NETWORK_EXTERNAL: ${{ vars.API_NETWORK_EXTERNAL || 'false' }}
-          WEB_VIDEOS_HOST_PATH: ${{ vars.WEB_VIDEOS_HOST_PATH }}
-          LEGACY_COMPOSE_FILE: ${{ vars.LEGACY_COMPOSE_FILE }}
-          RELEASE_ID: ${{ needs.build.outputs.release_id }}
-          BACKEND_IMAGE: ${{ needs.build.outputs.image }}
-        run: |
-          ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "DEPLOY_ROOT='$DEPLOY_ROOT' BACKEND_IMAGE='$BACKEND_IMAGE' API_HOST_PORT='$API_HOST_PORT' WEB_HOST_PORT='$WEB_HOST_PORT' COMPOSE_PROJECT_NAME='$COMPOSE_PROJECT_NAME' API_RUNTIME_HOST_PATH='$API_RUNTIME_HOST_PATH' API_RUNTIME_CONTAINER_PATH='$API_RUNTIME_CONTAINER_PATH' API_NETWORK_NAME='$API_NETWORK_NAME' API_NETWORK_EXTERNAL='$API_NETWORK_EXTERNAL' WEB_VIDEOS_HOST_PATH='$WEB_VIDEOS_HOST_PATH' LEGACY_COMPOSE_FILE='$LEGACY_COMPOSE_FILE' RELEASE_ID='$RELEASE_ID' FRONTEND_ARCHIVE='$DEPLOY_ROOT/incoming/$RELEASE_ID.tar.gz' '$DEPLOY_ROOT/deploy/deploy.sh'"
+          DEPLOY_ENV: production
+          OSS_BUCKET: ${{ vars.PRODUCTION_OSS_BUCKET }}
+          COMMAND_ID: ${{ vars.PRODUCTION_COMMAND_ID }}
+          INSTANCE_ID: ${{ vars.PRODUCTION_INSTANCE_ID }}
+          RELEASE_SHA: ${{ inputs.revision }}
+          IMAGE_DIGEST: ${{ needs.promotion.outputs.image_digest }}
+          FRONTEND_SHA256: ${{ needs.promotion.outputs.frontend_sha256 }}
+        run: python deploy/oss/publish.py

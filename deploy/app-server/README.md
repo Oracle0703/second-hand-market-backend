@@ -24,36 +24,28 @@ The Nginx host configuration must proxy both `/api/v1/` and `/uploads/` to the A
 
 ## GitHub Environment configuration
 
-Create `staging` and `production` environments. Protect `production` with required reviewers. Set these environment variables in each environment:
+Limit both GitHub environments to the main branch. Keep required reviewers on production. Each environment needs five variables prefixed with `STAGING_` or `PRODUCTION_` as appropriate.
 
-| Name | Purpose |
+| Suffix | Value |
 | --- | --- |
-| `DEPLOY_HOST` | Deployment server hostname or address |
-| `DEPLOY_PORT` | SSH port, usually `22` |
-| `DEPLOY_ROOT` | Server deployment root, for example `/srv/second-hand-market` |
-| `DEPLOY_USER` | Unprivileged deployment account |
-| `API_HOST_PORT` | Loopback API port, `8080` by default |
-| `WEB_HOST_PORT` | Loopback port for the React Nginx container |
-| `COMPOSE_PROJECT_NAME` | Unique Docker Compose project name for this environment |
-| `API_RUNTIME_HOST_PATH` | Host directory mounted for database/uploads or uploads only |
-| `API_RUNTIME_CONTAINER_PATH` | Matching API container path |
-| `API_NETWORK_NAME` | Dedicated network, or the existing database Compose network |
-| `API_NETWORK_EXTERNAL` | `false` for a managed network; `true` for an existing network |
-| `WEB_VIDEOS_HOST_PATH` | Host directory mounted at `/assets/videos` |
-| `LEGACY_COMPOSE_FILE` | Optional existing Compose file used only for first-cutover stop and rollback |
+| `OIDC_PROVIDER_ARN` | GitHub OIDC provider in Alibaba Cloud RAM |
+| `ROLE_ARN` | Role restricted to the repository and the exact environment subject |
+| `OSS_BUCKET` | Private bucket in Chengdu |
+| `INSTANCE_ID` | Target furniture ECS instance |
+| `COMMAND_ID` | Saved, parameterless Cloud Assistant command for this environment |
 
-Set `DEPLOY_SSH_PRIVATE_KEY` and `DEPLOY_KNOWN_HOSTS` as environment secrets. `DEPLOY_KNOWN_HOSTS` must contain the pinned host key line from the server; do not generate it in CI.
+Limit each publisher to writing `furniture/<environment>/*` and invoking and reading its own command on the target instance. The ECS instance role reads both prefixes. Each command runs as `yu` and invokes its own absolute `bin/deploy-from-oss` path with no arguments.
 
-The GitHub token needs permission to publish packages. The workflow publishes API images as `ghcr.io/<owner>/<repository>/api:<commit-sha>`.
+Install `deploy/oss/deploy_from_oss.py` as an independent executable at that path in each existing furniture CD root. Put the bucket name in `bin/oss-bucket` and install `alibabacloud-oss-v2==1.4.2` with pip's `--target` set to `bin/oss-sdk-1.4.2`. Install the trusted Compose, Nginx and activation files under `deploy/` on the host. The entry point verifies paths, mounts, ports, network and database settings before activation. Update these host files separately when their code changes.
 
 ## Release and rollback
 
-Pushes to `main` deploy to `staging` after CI succeeds. Run the workflow manually with a full commit SHA to deploy that exact revision to `production`.
+Successful main push CI builds the API and Web bundle once. The staging job sends the bundle through OSS and saves a receipt after verifying Cloud Assistant's response. To publish, manually run Deploy from main with the full commit SHA and approve the production job. The workflow requires a successful staging job and its matching unexpired frontend archive and receipt. It verifies the archive hash and deploys the exact GHCR image digest. Both artifacts are retained for 30 days.
 
 Before stopping legacy services, replacing the API, or switching the frontend, the candidate image runs `/srv/check-transaction-tables` with its configured database credentials. For MySQL it verifies that the tables involved in stock, orders, intents, product images, audit and idempotency are visible as InnoDB. It also checks `merchant_accounts` and `auth_sessions` for merchant sign-in and session revocation, `merchant_audit_logs` for password resets and status changes, and `merchants` and `categories` for category creation and renaming. A failed check stops activation and reports the missing or incompatible tables. SQLite deployments skip the engine check.
 
-The deployment script checks API health before switching the frontend link and starting Web. A failed update restores the running API's image ID and frontend link, then recreates Web after the API. A first handover runs the legacy Compose file without the CD project name and restarts only the original API/Web containers on failure; it never builds legacy images or restarts MySQL. Failed containers left in `Created` state do not count as a previous release. A per-directory lock prevents concurrent activation.
+OSS deployments check API health and database readiness before switching the frontend link and starting Web. A failed update restores the running API's image ID and frontend link, then recreates Web after the API. A first handover runs the legacy Compose file without the CD project name and restarts only the original API/Web containers on failure; it never builds legacy images or restarts MySQL. Failed containers left in `Created` state do not count as a previous release. A per-directory lock prevents concurrent activation.
 
 On Linux with Docker Compose, `python3 deploy/app-server/tests/handover_test.py` rehearses failed first handover, retry, managed-release rollback, and repeated deployment using temporary directories and isolated containers. CI runs this alongside the image build.
 
-To roll back a successful release, run the workflow manually for the earlier commit SHA. Review migrations separately before any release; schema rollback is not part of this workflow.
+To roll back a successful release, promote an earlier verified SHA while its artifacts remain available. Review migrations separately before any release; schema rollback is not part of this workflow.

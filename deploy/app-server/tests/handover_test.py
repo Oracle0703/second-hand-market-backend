@@ -74,7 +74,7 @@ class HandoverTest(unittest.TestCase):
             clean_env = {k: v for k, v in os.environ.items() if not k.startswith('COMPOSE_')}
             legacy = ['docker', 'compose', '--project-directory', str(old),
                       '--env-file', str(old / '.env'), '-f', str(legacy_compose)]
-            env = dict(clean_env, DEPLOY_ROOT=str(new), BACKEND_IMAGE=IMAGE,
+            env = dict(clean_env, DEPLOY_ROOT=str(new), BACKEND_IMAGE=IMAGE, REQUIRE_READY='true',
                        COMPOSE_PROJECT_NAME=project, API_HOST_PORT=str(self.ports[0]),
                        WEB_HOST_PORT=str(self.ports[1]), LEGACY_COMPOSE_FILE=str(legacy_compose))
             current = ['docker', 'compose', '-f', str(compose)]
@@ -109,6 +109,11 @@ class HandoverTest(unittest.TestCase):
                 self.assertFalse((new / 'frontend' / 'current').exists())
                 self.assertFalse(any(ids(current, env).values()))
                 checker.write_text('#!/bin/sh\nexit 0\n')
+                # A live API without /readyz must roll back before the Web switch.
+                deploy('e' * 40, 'not-ready', False)
+                self.assertEqual(ids(legacy, clean_env), before)
+                self.assertFalse((new / 'frontend' / 'current').exists())
+                (old / 'site' / 'readyz').write_text('ready')
                 deploy('a' * 40, 'broken', False)
                 self.assertEqual(ids(legacy, clean_env), before)
                 self.assertFalse((new / 'frontend' / 'current').exists())
