@@ -1,7 +1,7 @@
 import Taro from '@tarojs/taro'
 import { ensureDeviceID, useSessionStore } from '../stores/session'
+import { buyerTarget } from '../constants/buyer-target'
 
-declare const __API_BASE_URL__: string
 declare const __DEV_MODE__: boolean
 
 type APIResponse<T> = {
@@ -37,7 +37,7 @@ type RefreshFlight = {
 }
 
 const REFRESH_AUTH_FAILURE_CODES = new Set([10002, 10003, 10007])
-const BASE_URL = (typeof __API_BASE_URL__ === 'string' && __API_BASE_URL__.trim()) || 'https://market.meaningful.ink/api/v1'
+const BASE_URL = buyerTarget.apiBaseURL
 let refreshFlight: RefreshFlight | null = null
 
 export class AuthExpiredError extends Error {
@@ -134,7 +134,7 @@ function formatPayloadSummary(payload: unknown): string {
   return typeof payload
 }
 
-function buildMalformedResponseError(res: Taro.request.SuccessCallbackResult<unknown>, url: string): Error {
+function buildMalformedResponseError(res: { statusCode: number; data: unknown }, url: string): Error {
   const detail = `API response malformed: status=${res.statusCode}, url=${url}, payload=${formatPayloadSummary(res.data)}`
   return new Error(detail)
 }
@@ -178,7 +178,7 @@ async function refreshAccessToken(owner: SessionIdentity): Promise<RefreshOutcom
     if (__DEV_MODE__) {
       console.error('[miniapp-api] refresh malformed response', res.statusCode, res.header, res.data)
     }
-    return transientRefresh(owner, buildMalformedResponseError(res as Taro.request.SuccessCallbackResult<unknown>, url))
+    return transientRefresh(owner, buildMalformedResponseError(res, url))
   }
   if (payload.code !== 0 || !hasRefreshTokens(payload.data)) {
     return transientRefresh(owner, new Error(payload.message || `request failed: ${payload.code}`))
@@ -309,7 +309,7 @@ export async function apiRequest<T>(options: RequestOptions<T>): Promise<T> {
   }
 
   if (!isAPIResponse<T>(payload)) {
-    throw buildMalformedResponseError(res as Taro.request.SuccessCallbackResult<unknown>, url)
+    throw buildMalformedResponseError(res, url)
   }
 
   if (payload.code === 0) {

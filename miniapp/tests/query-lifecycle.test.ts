@@ -16,7 +16,8 @@ function Probe({ identity, enabled, load }: { identity: string; enabled: boolean
   return React.createElement('span', null, query.data ?? 'empty')
 }
 async function render(identity: string, enabled: boolean, load: () => Promise<string>) {
-  await act(async () => root.render(React.createElement(QueryClientProvider, { client }, React.createElement(Probe, { identity, enabled, load }))))
+  const children = React.createElement(Probe, { identity, enabled, load })
+  await act(async () => root.render(React.createElement(QueryClientProvider, { client, children })))
 }
 
 test('late previous-identity result cannot populate a disabled new query', async () => {

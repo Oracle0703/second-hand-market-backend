@@ -145,9 +145,23 @@ func (s *Server) handleUpdateProduct(c *gin.Context) {
 			}
 			product.ConditionLevel = *req.ConditionLevel
 		}
+		stockChanged := req.Stock != nil && *req.Stock != product.Stock
 		if req.Stock != nil {
-			if !allowed["stock"] || *req.Stock <= 0 {
+			if !allowed["stock"] {
 				return common.ErrInvalidTransition
+			}
+			// Legacy forms echoed stock with every edit. A different value is
+			// ambiguous without the original quantity. Keep stock-only edits valid.
+			mixed := req.Title != nil || req.Description != nil || req.CategoryID != nil ||
+				req.PriceCent != nil || req.OriginalPriceCent != nil || req.ConditionLevel != nil || req.ImageFileIDs != nil
+			if req.ExpectedStock == nil && mixed {
+				if stockChanged {
+					return common.ErrConflict
+				}
+			} else if *req.Stock <= 0 {
+				return common.ErrInvalidTransition
+			} else if req.ExpectedStock != nil && product.Stock != *req.ExpectedStock {
+				return common.ErrConflict
 			}
 			product.Stock = *req.Stock
 		}
@@ -174,8 +188,19 @@ func (s *Server) handleUpdateProduct(c *gin.Context) {
 		}
 		product.UpdatedBy = actor.UserID
 		product.Version++
-		if err := tx.Save(&product).Error; err != nil {
-			return err
+		write := tx.Select("*")
+		if !stockChanged {
+			write = write.Omit("Stock")
+		} else if req.ExpectedStock != nil {
+			write = write.Where("stock = ?", *req.ExpectedStock)
+		}
+		// Updates never inserts a row when the guarded write loses a race.
+		result := write.Updates(&product)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return common.ErrConflict
 		}
 		s.writeOperationLog(c, tx, "product", product.ID, "product_update", nil, nil, common.CodeOK, &actor.MerchantID, nil)
 		return nil

@@ -21,6 +21,7 @@ vi.mock('@tarojs/taro', () => ({
     showToast: vi.fn()
   },
   useDidShow: vi.fn(),
+  useDidHide: vi.fn(),
   useReachBottom: vi.fn()
 }))
 

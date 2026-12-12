@@ -2,10 +2,13 @@ import { defineConfig } from '@tarojs/cli'
 import devConfig from './dev'
 import prodConfig from './prod'
 import { resolveAPIBaseURL } from './api-base-url'
+import site from '../src/constants/site.json'
 
 const TaroEnv = (process.env.TARO_ENV || 'weapp').trim().toLowerCase()
 const NodeEnv = (process.env.NODE_ENV || 'development').trim().toLowerCase()
 const IsDev = NodeEnv !== 'production'
+const releaseRun = process.env.MINIAPP_RELEASE_RUN || ''
+if (releaseRun && !/^\d{13}-[a-f0-9]{12}$/.test(releaseRun)) throw new Error('发布构建目录标识无效')
 const analyticsURL = (process.env.TARO_APP_ANALYTICS_ENDPOINT || '').trim()
 const analyticsProjectKey = (process.env.TARO_APP_ANALYTICS_PROJECT_KEY || '').trim()
 if (Boolean(analyticsURL) !== Boolean(analyticsProjectKey) || /\s/.test(analyticsProjectKey)) {
@@ -21,9 +24,15 @@ const APIBaseURL = resolveAPIBaseURL({
   envBaseURL: process.env.TARO_APP_API_BASE_URL
 })
 
+const merchantNo = (process.env.TARO_APP_MERCHANT_NO || '').trim()
+const otherHost = site.id === 'aircon' ? 'market.meaningful.ink' : 'aircon.meaningful.ink'
+if (new URL(APIBaseURL).hostname.replace(/\.$/, '') === otherHost) {
+  throw new Error('TARO_APP_API_BASE_URL 指向了其他站点')
+}
+
 export default defineConfig((merge) =>
   merge({}, {
-    projectName: 'second-hand-buyer-miniapp',
+    projectName: site.id + '-buyer',
     date: '2026-03-11',
     designWidth: 750,
     deviceRatio: {
@@ -32,7 +41,7 @@ export default defineConfig((merge) =>
       828: 1.81 / 2
     },
     sourceRoot: 'src',
-    outputRoot: `dist/${TaroEnv}`,
+    outputRoot: releaseRun ? 'dist/.building-' + releaseRun : 'dist/' + TaroEnv,
     framework: 'react',
     compiler: {
       type: 'webpack5',
@@ -63,10 +72,13 @@ export default defineConfig((merge) =>
     },
     plugins: [],
     defineConstants: {
-      __API_BASE_URL__: JSON.stringify(APIBaseURL),
-      __EVENT_ANALYTICS_ENDPOINT__: JSON.stringify(analyticsEndpoint),
-      __EVENT_ANALYTICS_PROJECT_KEY__: JSON.stringify(analyticsProjectKey),
-      __MERCHANT_NO__: JSON.stringify(process.env.TARO_APP_MERCHANT_NO || ''),
+      // 运行时与产物校验使用同一份站点、接口和商户信息。
+      __BUYER_TARGET__: JSON.stringify(encodeURIComponent(JSON.stringify({
+        site: site.id,
+        apiBaseURL: APIBaseURL,
+        merchantNo,
+        analytics: analyticsEndpoint ? { endpoint: analyticsEndpoint, projectKey: analyticsProjectKey } : undefined
+      }))),
       __DEV_MODE__: JSON.stringify(IsDev)
     },
     alias: {

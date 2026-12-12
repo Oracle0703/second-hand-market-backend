@@ -13,6 +13,12 @@ type ConfigLayer = {
   env?: Record<string, string>
 }
 
+function readTarget(layer: ConfigLayer) {
+  const raw = layer.defineConstants?.__BUYER_TARGET__
+  if (!raw) throw new Error('缺少买家端构建目标')
+  return JSON.parse(decodeURIComponent(JSON.parse(raw)))
+}
+
 afterEach(() => {
   vi.unstubAllEnvs()
 })
@@ -22,6 +28,7 @@ async function probeBuildConfig(taroEnv: typeof miniAppTargets[number]): Promise
   vi.stubEnv('TARO_ENV', taroEnv)
   vi.stubEnv('NODE_ENV', 'production')
   vi.stubEnv('TARO_APP_API_BASE_URL', 'https://api.example.com/api/v1')
+  vi.stubEnv('TARO_APP_MERCHANT_NO', '  ci-fixture  ')
 
   const { default: configFactory } = await import('../config/index')
   if (typeof configFactory !== 'function') {
@@ -286,9 +293,9 @@ describe('Taro 构建配置接线', () => {
 
     expect(weappLayers[1].outputRoot).toBe('dist/weapp')
     expect(ttLayers[1].outputRoot).toBe('dist/tt')
-    expect(weappLayers[1].defineConstants?.__API_BASE_URL__).toBe(
-      JSON.stringify('https://api.example.com/api/v1')
-    )
+    expect(readTarget(weappLayers[1])).toEqual({
+      site: 'furniture', apiBaseURL: 'https://api.example.com/api/v1', merchantNo: 'ci-fixture'
+    })
     expect(ttLayers[1].defineConstants).toEqual(weappLayers[1].defineConstants)
     expect(weappLayers[2].env?.NODE_ENV).toBe(JSON.stringify('production'))
     expect(ttLayers[2].env?.NODE_ENV).toBe(JSON.stringify('production'))

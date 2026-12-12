@@ -64,12 +64,14 @@ func p1Router(s *Server) *gin.Engine {
 	})
 	router.POST("/products/:id/stock", s.handleProductStockAdjustment)
 	router.PATCH("/products/:id", s.handleUpdateProduct)
+	router.PUT("/api/v1/merchant/products/:id", s.handleUpdateProduct)
 	return router
 }
 
 type p1Response struct {
-	Code int                    `json:"code"`
-	Data map[string]interface{} `json:"data"`
+	HTTPStatus int                    `json:"-"`
+	Code       int                    `json:"code"`
+	Data       map[string]interface{} `json:"data"`
 }
 
 func p1Request(router http.Handler, method, path, body, key string) p1Response {
@@ -82,6 +84,7 @@ func p1Request(router http.Handler, method, path, body, key string) p1Response {
 	if json.Unmarshal(rec.Body.Bytes(), &result) != nil {
 		result.Code = -1
 	}
+	result.HTTPStatus = rec.Code
 	return result
 }
 
@@ -128,6 +131,51 @@ func TestP1MySQLConcurrentStockIdempotency(t *testing.T) {
 	s.DB.Model(&model.ProductStockAdjustment{}).Count(&count)
 	if count != 1 {
 		t.Fatalf("movements = %d, want 1", count)
+	}
+}
+
+func TestP1MySQLConcurrentExpectedStock(t *testing.T) {
+	s := newP1MySQLServer(t)
+	p := model.Product{ProductNo: "P1-expected-stock", MerchantID: 7, Status: model.ProductDraft, Version: 1}
+	if err := s.DB.Create(&p).Error; err != nil {
+		t.Fatal(err)
+	}
+	// GORM defaults stock to one on insert. Both editors must see zero.
+	if err := s.DB.Model(&p).UpdateColumn("stock", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := p1Router(s)
+	path := fmt.Sprintf("/api/v1/merchant/products/%d", p.ID)
+	start := make(chan struct{})
+	var results [2]p1Response
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"title":"edit-%d","stock":%d,"expected_stock":0}`, i, i+2)
+			<-start
+			results[i] = p1Request(router, http.MethodPut, path, body, "")
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	winner := 0
+	if results[1].Code == common.CodeOK {
+		winner = 1
+	}
+	ok, conflict := results[winner], results[1-winner]
+	if ok.HTTPStatus != http.StatusOK || ok.Code != common.CodeOK ||
+		conflict.HTTPStatus != http.StatusConflict || conflict.Code != common.CodeConflict {
+		t.Fatalf("want one successful edit and one stock conflict: %+v", results)
+	}
+	var got model.Product
+	if err := s.DB.First(&got, p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Stock != winner+2 || got.Title != fmt.Sprintf("edit-%d", winner) || got.Version != 2 {
+		t.Fatalf("expected only edit-%d to commit, got title=%q stock=%d version=%d", winner, got.Title, got.Stock, got.Version)
 	}
 }
 

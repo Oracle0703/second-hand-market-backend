@@ -1,4 +1,8 @@
-const runtimeGlobal =
+type RuntimeGlobal = { globalThis?: unknown }
+declare const tt: RuntimeGlobal
+declare const wx: RuntimeGlobal
+
+const runtimeGlobal: RuntimeGlobal =
   typeof globalThis !== 'undefined'
     ? globalThis
     : typeof global !== 'undefined'

@@ -98,6 +98,7 @@ export const api = {
       original_price_cent: number
       condition_level: 'LIKE_NEW' | 'GOOD' | 'FAIR' | 'POOR'
       stock: number
+      expected_stock: number
       image_file_ids: number[]
     }>
   ) {

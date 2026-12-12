@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"second-hand-market-backend/backend/internal/buyer"
 	"second-hand-market-backend/backend/internal/common"
 	"second-hand-market-backend/backend/internal/dto"
 	"second-hand-market-backend/backend/internal/model"
@@ -21,14 +22,6 @@ type buyerOwner struct {
 	OwnerKey  string
 	BuyerID   *uint64
 	DeviceID  *string
-}
-
-func ownerKeyForBuyer(buyerID uint64) string {
-	return fmt.Sprintf("B:%d", buyerID)
-}
-
-func ownerKeyForDevice(deviceID string) string {
-	return fmt.Sprintf("D:%s", deviceID)
 }
 
 func buyerStatusText(status string) string {
@@ -82,7 +75,7 @@ func (s *Server) resolveBuyerOwner(c *gin.Context, requireDeviceForGuest bool) (
 	}
 	if actor != nil {
 		id := actor.UserID
-		return buyerOwner{OwnerType: model.OwnerTypeBuyer, OwnerKey: ownerKeyForBuyer(id), BuyerID: &id}, nil
+		return buyerOwner{OwnerType: model.OwnerTypeBuyer, OwnerKey: buyer.OwnerKey(id), BuyerID: &id}, nil
 	}
 	deviceID := getDeviceID(c)
 	if requireDeviceForGuest && deviceID == "" {
@@ -92,7 +85,7 @@ func (s *Server) resolveBuyerOwner(c *gin.Context, requireDeviceForGuest bool) (
 		return buyerOwner{}, nil
 	}
 	device := deviceID
-	return buyerOwner{OwnerType: model.OwnerTypeDevice, OwnerKey: ownerKeyForDevice(deviceID), DeviceID: &device}, nil
+	return buyerOwner{OwnerType: model.OwnerTypeDevice, OwnerKey: buyer.DeviceOwnerKey(deviceID), DeviceID: &device}, nil
 }
 
 func (s *Server) resolveBuyerMerchantScope(c *gin.Context) (model.Merchant, error) {
@@ -280,7 +273,7 @@ func (s *Server) handleBuyerProducts(c *gin.Context) {
 	}
 
 	sort := strings.TrimSpace(c.Query("sort"))
-	orderBy := "updated_at DESC"
+	orderBy := "updated_at DESC, id DESC"
 	if sort == "price_asc" {
 		orderBy = "price_cent ASC, id DESC"
 	}
@@ -544,105 +537,7 @@ func (s *Server) handleBuyerGuestMerge(c *gin.Context) {
 		return
 	}
 
-	now := time.Now()
-	favoritesMerged := 0
-	historiesMerged := 0
-
-	err = s.DB.Transaction(func(tx *gorm.DB) error {
-		deviceOwner := ownerKeyForDevice(req.DeviceID)
-		buyerOwner := ownerKeyForBuyer(actor.UserID)
-
-		var favorites []model.BuyerFavorite
-		if err := tx.Where("owner_key = ? AND is_active = ? AND merge_target_buyer_id IS NULL", deviceOwner, true).Find(&favorites).Error; err != nil {
-			return err
-		}
-		for _, src := range favorites {
-			var dst model.BuyerFavorite
-			err := tx.Where("owner_key = ? AND product_id = ?", buyerOwner, src.ProductID).First(&dst).Error
-			if err == gorm.ErrRecordNotFound {
-				buyerID := actor.UserID
-				if err := tx.Create(&model.BuyerFavorite{
-					OwnerType:  model.OwnerTypeBuyer,
-					OwnerKey:   buyerOwner,
-					BuyerID:    &buyerID,
-					ProductID:  src.ProductID,
-					MerchantID: src.MerchantID,
-					IsActive:   true,
-				}).Error; err != nil {
-					return err
-				}
-			} else if err != nil {
-				return err
-			} else if !dst.IsActive {
-				if err := tx.Model(&model.BuyerFavorite{}).Where("id = ?", dst.ID).Updates(map[string]interface{}{"is_active": true, "merchant_id": src.MerchantID}).Error; err != nil {
-					return err
-				}
-			}
-			if err := tx.Model(&model.BuyerFavorite{}).Where("id = ?", src.ID).Updates(map[string]interface{}{"is_active": false, "merge_target_buyer_id": actor.UserID, "merged_at": &now}).Error; err != nil {
-				return err
-			}
-			favoritesMerged++
-		}
-
-		var histories []model.BuyerHistory
-		if err := tx.Where("owner_key = ? AND is_active = ? AND merge_target_buyer_id IS NULL", deviceOwner, true).Find(&histories).Error; err != nil {
-			return err
-		}
-		for _, src := range histories {
-			var dst model.BuyerHistory
-			err := tx.Where("owner_key = ? AND product_id = ?", buyerOwner, src.ProductID).First(&dst).Error
-			if err == gorm.ErrRecordNotFound {
-				buyerID := actor.UserID
-				if err := tx.Create(&model.BuyerHistory{
-					OwnerType:     model.OwnerTypeBuyer,
-					OwnerKey:      buyerOwner,
-					BuyerID:       &buyerID,
-					ProductID:     src.ProductID,
-					MerchantID:    src.MerchantID,
-					FirstViewedAt: src.FirstViewedAt,
-					LastViewedAt:  src.LastViewedAt,
-					ViewCount:     src.ViewCount,
-					IsActive:      true,
-				}).Error; err != nil {
-					return err
-				}
-			} else if err != nil {
-				return err
-			} else {
-				firstViewed := dst.FirstViewedAt
-				if src.FirstViewedAt.Before(firstViewed) {
-					firstViewed = src.FirstViewedAt
-				}
-				lastViewed := dst.LastViewedAt
-				if src.LastViewedAt.After(lastViewed) {
-					lastViewed = src.LastViewedAt
-				}
-				if err := tx.Model(&model.BuyerHistory{}).Where("id = ?", dst.ID).Updates(map[string]interface{}{
-					"is_active":       true,
-					"merchant_id":     src.MerchantID,
-					"first_viewed_at": firstViewed,
-					"last_viewed_at":  lastViewed,
-					"view_count":      dst.ViewCount + src.ViewCount,
-				}).Error; err != nil {
-					return err
-				}
-			}
-			if err := tx.Model(&model.BuyerHistory{}).Where("id = ?", src.ID).Updates(map[string]interface{}{"is_active": false, "merge_target_buyer_id": actor.UserID, "merged_at": &now}).Error; err != nil {
-				return err
-			}
-			historiesMerged++
-		}
-
-		var binding model.BuyerDeviceBinding
-		err = tx.Where("device_id = ? AND buyer_id = ?", req.DeviceID, actor.UserID).First(&binding).Error
-		if err == gorm.ErrRecordNotFound {
-			return tx.Create(&model.BuyerDeviceBinding{DeviceID: req.DeviceID, BuyerID: actor.UserID, FirstBindAt: now, LastBindAt: now, LastMergeAt: &now}).Error
-		}
-		if err != nil {
-			return err
-		}
-		return tx.Model(&model.BuyerDeviceBinding{}).Where("id = ?", binding.ID).Updates(map[string]interface{}{"last_bind_at": now, "last_merge_at": &now}).Error
-	})
+	result, err := buyer.MergeGuest(s.DB, actor.UserID, req.DeviceID)
 	if err != nil {
 		common.Fail(c, common.ErrInternal)
 		return
@@ -650,10 +545,10 @@ func (s *Server) handleBuyerGuestMerge(c *gin.Context) {
 
 	common.Success(c, gin.H{
 		"merged": gin.H{
-			"favorites_count": favoritesMerged,
-			"histories_count": historiesMerged,
+			"favorites_count": result.FavoritesCount,
+			"histories_count": result.HistoriesCount,
 		},
-		"merged_at": now.Format(time.RFC3339),
+		"merged_at": result.MergedAt.Format(time.RFC3339),
 	})
 }
 
@@ -772,11 +667,13 @@ func (s *Server) handleBuyerFavoriteAdd(c *gin.Context) {
 			return err
 		}
 		return tx.Model(&model.BuyerFavorite{}).Where("id = ?", fav.ID).Updates(map[string]interface{}{
-			"owner_type":  owner.OwnerType,
-			"buyer_id":    owner.BuyerID,
-			"device_id":   owner.DeviceID,
-			"merchant_id": product.MerchantID,
-			"is_active":   true,
+			"owner_type":            owner.OwnerType,
+			"buyer_id":              owner.BuyerID,
+			"device_id":             owner.DeviceID,
+			"merchant_id":           product.MerchantID,
+			"is_active":             true,
+			"merge_target_buyer_id": nil,
+			"merged_at":             nil,
 		}).Error
 	}); err != nil {
 		common.Fail(c, common.ErrInternal)

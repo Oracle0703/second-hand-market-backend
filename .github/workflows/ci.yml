@@ -45,6 +45,16 @@ jobs:
       - name: docker build
         run: docker build -f backend/Dockerfile -t second-hand-market-api:ci .
 
+      - name: Verify HEIC and JPEG conversion in the API image
+        run: |
+          docker run --rm --network none --entrypoint sh second-hand-market-api:ci -ec '
+            vips --version
+            vips black /tmp/source.png 128 96 --bands 3
+            vips copy /tmp/source.png /tmp/source.heic
+            vips copy /tmp/source.heic /tmp/detail.jpg
+            test "$(vipsheader -f width /tmp/detail.jpg)" = 128
+            test "$(vipsheader -f height /tmp/detail.jpg)" = 96
+          '
       - name: Verify the candidate image includes the release preflight
         run: |
           docker run --rm --network none --entrypoint /srv/check-transaction-tables \
@@ -115,7 +125,7 @@ jobs:
             TestP1MySQLConcurrentStockIdempotency TestP1MySQLEditDoesNotOverwriteConcurrentStock \
             TestP1MySQLIdempotencyConflictingPayload TestP1MySQLIdempotencyWaiterTakesOverAfterRollback \
             TestP1MySQLIdempotencyFinalizeRollback TestP1MySQLProductImageBindingSerializesWithDeletion \
-            TestP1MySQLTransactionTablePreflight
+            TestP1MySQLConcurrentExpectedStock TestP1MySQLTransactionTablePreflight
       - name: Check release transaction tables on a migrated MySQL schema
         working-directory: backend
         env:

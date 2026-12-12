@@ -1,0 +1,13 @@
+{
+  "id": "furniture",
+  "apiBaseURL": "https://market.meaningful.ink/api/v1",
+  "title": "瑞扬二手家具",
+  "location": {
+    "name": "德阳·瑞扬二手家具家电",
+    "address": "广汉市兴业物资综合市场A区",
+    "latitude": 30.998248443429098,
+    "longitude": 104.30505350232124
+  },
+  "videoURL": "https://market.meaningful.ink/assets/videos/store-guide.mp4",
+  "phone": "15008387726"
+}

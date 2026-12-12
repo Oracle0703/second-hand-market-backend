@@ -17,4 +17,10 @@ describe('error code map', () => {
   it('keeps generic messages for non-upload endpoints', () => {
     expect(apiErrorMessage(10001, '/merchant/products')).toBe('参数校验失败')
   })
+
+  it('区分商品库存冲突、订单占用和重复提交', () => {
+    expect(apiErrorMessage(10010, '/merchant/products/9')).toBe('库存已发生变化，请刷新页面核对后再保存')
+    expect(apiErrorMessage(10010, '/merchant/orders')).toBe('商品已被其他订单占用')
+    expect(apiErrorMessage(10011, '/merchant/products/9')).toBe('重复提交')
+  })
 })

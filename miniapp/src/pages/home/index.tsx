@@ -1,79 +1,23 @@
-import React, { useMemo, useRef, useState } from 'react'
-import Taro, { useDidShow, useReachBottom } from '@tarojs/taro'
+import React, { useMemo } from 'react'
+import Taro from '@tarojs/taro'
 import { Button, Image, Swiper, SwiperItem, Text, View } from '@tarojs/components'
+import StoreCard from '@/components/StoreCard'
+import { useBuyerProductList } from '@/hooks/useBuyerProductList'
 import { usePageExposure } from '@/hooks/usePageExposure'
 import { trackClick } from '@/services/analytics'
-import { BuyerProduct, fetchBuyerProducts } from '../../services/buyer'
-import { hasStoreGuideVideo, hasStoreLocation, STORE_GUIDE_VIDEO, STORE_LOCATION } from '../../constants/store'
+import { hasStoreGuideVideo, hasStoreLocation, STORE_GUIDE_VIDEO, STORE_LOCATION, STORE_TITLE } from '../../constants/store'
 import { promptAndCallStore } from '../../utils/contact'
 import { centToYuanText } from '../../utils/price'
 import { resolveAssetURL } from '../../utils/url'
 
-const PAGE_SIZE = 10
 const PAGE = 'pages/home/index'
-
-function mergeProducts(current: BuyerProduct[], incoming: BuyerProduct[]): BuyerProduct[] {
-  const seen = new Set<number>()
-  const merged = [...current, ...incoming].filter((item) => {
-    if (seen.has(item.id)) {
-      return false
-    }
-    seen.add(item.id)
-    return true
-  })
-
-  return merged
-}
 
 export default function HomePage() {
   usePageExposure(PAGE)
-  const [items, setItems] = useState<BuyerProduct[]>([])
-  const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState('')
-  const initializedRef = useRef(false)
-  const loadingRef = useRef(false)
-
-  const hasMore = items.length < total
+  const { items, total, loading, loadingMore, error, hasMore } = useBuyerProductList('all')
   const heroItems = useMemo(() => items.slice(0, 5), [items])
   const locationConfigured = hasStoreLocation(STORE_LOCATION)
   const storeGuideVideoConfigured = hasStoreGuideVideo(STORE_GUIDE_VIDEO)
-
-  const loadProducts = async (targetPage: number, replace = false) => {
-    if (loadingRef.current) {
-      return
-    }
-
-    loadingRef.current = true
-    setError('')
-
-    if (replace) {
-      setLoading(true)
-    } else {
-      setLoadingMore(true)
-    }
-
-    try {
-      const result = await fetchBuyerProducts({ page: targetPage, page_size: PAGE_SIZE, sort: 'latest' })
-      const nextItems = result.items || []
-
-      setTotal(result.total || 0)
-      setPage(result.page || targetPage)
-      setItems((prev) => (replace ? nextItems : mergeProducts(prev, nextItems)))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '商品加载失败')
-    } finally {
-      loadingRef.current = false
-      setLoading(false)
-      setLoadingMore(false)
-    }
-  }
-
-  const reloadProducts = async () => {
-    await loadProducts(1, true)
-  }
 
   const goDetail = (id: number, source: 'home_carousel' | 'home_grid') => {
     trackClick('product_click', PAGE, source, id)
@@ -126,27 +70,11 @@ export default function HomePage() {
     Taro.navigateTo({ url: '/pages/store-guide/index' })
   }
 
-  useDidShow(() => {
-    if (initializedRef.current) {
-      void reloadProducts()
-      return
-    }
-
-    initializedRef.current = true
-    void reloadProducts()
-  })
-
-  useReachBottom(() => {
-    if (!loadingRef.current && hasMore) {
-      void loadProducts(page + 1)
-    }
-  })
-
   return (
     <View className="page home-page">
       <View className="home-hero">
         <View className="home-hero-copy">
-          <Text className="home-hero-kicker">瑞扬二手家具</Text>
+          <Text className="home-hero-kicker">{STORE_TITLE}</Text>
           <Text className="home-hero-title">在售好物持续上新</Text>
           <Text className="home-hero-desc">精选在售商品，看到喜欢的直接拨号联系，省去来回沟通。</Text>
         </View>
@@ -183,50 +111,12 @@ export default function HomePage() {
         )}
       </View>
 
-      <View className={`home-location-card${locationConfigured ? '' : ' home-location-card-pending'}`}>
-        <View className="home-location-copy">
-          <Text className="home-location-label">到店地址</Text>
-          <Text className="home-location-name">{STORE_LOCATION.name}</Text>
-          <Text className="home-location-address">
-            {locationConfigured ? STORE_LOCATION.address : '暂未配置门店地址，补充后可一键唤起导航。'}
-          </Text>
-        </View>
-
-        <View className="home-location-actions">
-          <Button
-            className="home-location-btn home-location-btn-secondary"
-            size="mini"
-            onClick={(event) => {
-              event.stopPropagation()
-              void promptAndCallStore(PAGE, 'home_store_phone')
-            }}
-          >
-            拨打电话
-          </Button>
-          {storeGuideVideoConfigured ? (
-            <Button
-              className="home-location-btn home-location-btn-secondary"
-              size="mini"
-              onClick={(event) => {
-                event.stopPropagation()
-                handleOpenStoreGuide()
-              }}
-            >
-              视频导航
-            </Button>
-          ) : null}
-          <Button
-            className="home-location-btn home-location-btn-primary"
-            size="mini"
-            onClick={(event) => {
-              event.stopPropagation()
-              void handleOpenLocation()
-            }}
-            >
-              {locationConfigured ? '导航去店' : '待配置'}
-          </Button>
-        </View>
-      </View>
+      <StoreCard
+        location={STORE_LOCATION}
+        onCall={() => void promptAndCallStore(PAGE, 'home_store_phone')}
+        onVideo={storeGuideVideoConfigured ? handleOpenStoreGuide : undefined}
+        onNavigate={handleOpenLocation}
+      />
 
       <View className="home-section-head">
         <Text className="title" style={{ marginBottom: 0 }}>在售商品</Text>

@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   PageContainer,
-  ProCard,
   ProForm,
   ProFormDigit,
   ProFormSelect,
@@ -10,12 +9,12 @@ import {
   ProFormTextArea,
   type ProFormInstance
 } from '@ant-design/pro-components'
-import { Button, Image, Space, Typography, message } from 'antd'
+import { Button, message } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import { PRODUCT_CONDITION_META, type ProductCondition } from '@/constants/status'
 import { api } from '@/services/api'
-import { normalizeImageMIME, validateImageFileForUpload } from '@/utils/imageMime'
 import { yuanToCent } from '@/utils/price'
+import { ProductImageCard, useProductImages } from './components/ProductImageCard'
 
 const conditionOptions: ProductCondition[] = ['LIKE_NEW', 'GOOD', 'FAIR', 'POOR']
 
@@ -30,20 +29,13 @@ type ProductCreateValues = {
   condition_level: ProductCondition
 }
 
-type UploadedImage = {
-  fileID: number
-  previewURL: string
-  fileName: string
-}
-
 export function CreatePage() {
   const navigate = useNavigate()
   const formRef = useRef<ProFormInstance>()
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const uploadedImagesRef = useRef<UploadedImage[]>([])
+  const imageField = useProductImages('product')
+  const { images: uploadedImages } = imageField
   const [parentId, setParentID] = useState<number | ''>('')
   const [categoryID, setCategoryID] = useState<number | ''>('')
-  const [uploadedImages, setUploadedImages] = useState<UploadedImage[]>([])
 
   const level1 = useQuery({
     queryKey: ['categories', 'level1'],
@@ -56,38 +48,6 @@ export function CreatePage() {
   })
 
   const selectedLevel2 = useMemo(() => level2.data ?? [], [level2.data])
-
-  const uploadMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const mimeType = normalizeImageMIME(file)
-      const presign = await api.presign({
-        biz_type: 'PRODUCT_IMAGE',
-        file_name: file.name || `product-${Date.now()}.jpg`,
-        file_size: file.size,
-        mime_type: mimeType
-      })
-      const formData = new FormData()
-      formData.append('file_id', String(presign.data.data.file_id))
-      formData.append('object_key', String(presign.data.data.object_key))
-      formData.append('file', file)
-      await api.uploadFile(formData)
-      return presign.data.data.file_id as number
-    },
-    onSuccess: (fileID, file) => {
-      const previewURL = URL.createObjectURL(file)
-      setUploadedImages((prev) => {
-        if (prev.length >= 5) {
-          URL.revokeObjectURL(previewURL)
-          return prev
-        }
-        return [...prev, { fileID, previewURL, fileName: file.name || `image-${fileID}` }]
-      })
-      message.success(`已添加图片：${file.name || `file_id=${fileID}`}`)
-    },
-    onError: (err) => {
-      message.error((err as Error).message)
-    }
-  })
 
   const createMutation = useMutation({
     mutationFn: async (payload: ProductCreateValues) =>
@@ -104,13 +64,11 @@ export function CreatePage() {
     onSuccess: (res) => {
       message.success('商品创建成功，当前为草稿状态，请点击上架后在售')
       navigate(`/merchant/products/${res.data.data.product_id}`)
-    },
-    onError: (err) => {
-      message.error((err as Error).message)
     }
   })
 
   const onFinish = async (values: ProductCreateValues) => {
+    if (imageField.isBusy()) return false
     if (!categoryID) {
       message.error('请选择二级分类')
       return false
@@ -127,53 +85,14 @@ export function CreatePage() {
       message.error('库存数量必须大于0')
       return false
     }
-    await createMutation.mutateAsync(values)
-    return true
-  }
-
-  const onSelectImage = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (uploadMutation.isPending) {
-      message.info('图片上传中，请稍候')
-      return
-    }
-    if (uploadedImages.length >= 5) {
-      message.error('最多上传5张图片')
-      return
-    }
-    const invalidReason = validateImageFileForUpload(file)
-    if (invalidReason) {
-      message.error(invalidReason)
-      return
-    }
-    uploadMutation.mutate(file)
-  }
-
-  useEffect(() => {
-    uploadedImagesRef.current = uploadedImages
-  }, [uploadedImages])
-
-  useEffect(() => {
-    return () => {
-      uploadedImagesRef.current.forEach((item) => {
-        URL.revokeObjectURL(item.previewURL)
-      })
-    }
-  }, [])
-
-  const removeImage = (fileID: number) => {
-    setUploadedImages((prev) => {
-      const current = prev.find((item) => item.fileID === fileID)
-      if (current) {
-        URL.revokeObjectURL(current.previewURL)
-      }
-      return prev.filter((item) => item.fileID !== fileID)
-    })
+    return imageField.runExclusive(() => createMutation.mutateAsync(values))
   }
 
   const backToList = () => {
+    if (imageField.isBusy()) {
+      message.info('当前有操作正在进行，请稍候')
+      return
+    }
     navigate('/merchant/products')
   }
 
@@ -182,51 +101,12 @@ export function CreatePage() {
       title="新建商品"
       onBack={backToList}
       extra={[
-        <Button key="cancel" onClick={backToList}>
+        <Button key="cancel" disabled={imageField.busy} onClick={backToList}>
           取消
         </Button>
       ]}
     >
-      <ProCard title="图片" style={{ marginBottom: 16 }}>
-        <Space wrap>
-          {uploadedImages.length > 0 ? (
-            uploadedImages.map((item) => (
-              <div key={item.fileID} style={{ width: 120 }}>
-                <Image
-                  width={120}
-                  height={120}
-                  src={item.previewURL}
-                  alt={item.fileName}
-                  style={{ objectFit: 'cover', borderRadius: 8 }}
-                />
-                <div style={{ marginTop: 6, fontSize: 12, color: '#666', wordBreak: 'break-all' }}>
-                  file_id: {item.fileID}
-                </div>
-                <Button type="link" danger size="small" style={{ padding: 0 }} onClick={() => removeImage(item.fileID)}>
-                  删除
-                </Button>
-              </div>
-            ))
-          ) : (
-            <span>暂无图片</span>
-          )}
-        </Space>
-        <div style={{ marginTop: 12 }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
-            style={{ display: 'none' }}
-            onChange={onSelectImage}
-          />
-          <Button type="dashed" loading={uploadMutation.isPending} onClick={() => fileInputRef.current?.click()}>
-            选择并上传图片
-          </Button>
-          <div style={{ marginTop: 8 }}>
-            <Typography.Text type="secondary">支持 JPG、PNG、WebP、HEIC、HEIF，原图最大 40MB，服务端自动压缩。</Typography.Text>
-          </div>
-        </div>
-      </ProCard>
+      <ProductImageCard field={imageField} />
 
       <ProForm<ProductCreateValues>
         formRef={formRef}
@@ -244,12 +124,13 @@ export function CreatePage() {
           searchConfig: {
             submitText: '创建'
           },
+          resetButtonProps: { disabled: imageField.busy },
           submitButtonProps: {
             loading: createMutation.isPending,
-            disabled: !categoryID || uploadedImages.length === 0
+            disabled: imageField.busy || !categoryID || uploadedImages.length === 0
           },
           render: (_, dom) => [
-            <Button key="form-cancel" onClick={backToList}>
+            <Button key="form-cancel" disabled={imageField.busy} onClick={backToList}>
               取消
             </Button>,
             ...dom

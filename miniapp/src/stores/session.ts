@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import Taro from '@tarojs/taro'
+import { buyerStorageKeys as STORAGE_KEYS } from '../constants/buyer-storage'
 import { generateDeviceID } from '../utils/device'
 
 export type BuyerProfile = {
@@ -24,13 +25,6 @@ type SessionState = {
   setDeviceID: (deviceID: string) => void
 }
 
-const STORAGE_KEYS = {
-  access: 'buyer_access_token',
-  refresh: 'buyer_refresh_token',
-  profile: 'buyer_profile',
-  deviceID: 'buyer_device_id'
-}
-
 type SessionSnapshot = Pick<SessionState, 'accessToken' | 'refreshToken' | 'profile' | 'deviceID'>
 
 function readStorageSync<T>(key: string): T | undefined {
@@ -45,7 +39,7 @@ function loadSessionSnapshot(): SessionSnapshot {
   return {
     accessToken: readStorageSync<string>(STORAGE_KEYS.access) || '',
     refreshToken: readStorageSync<string>(STORAGE_KEYS.refresh) || '',
-    profile: readStorageSync<BuyerProfile>(STORAGE_KEYS.profile),
+    profile: readStorageSync<BuyerProfile>(STORAGE_KEYS.profile) || undefined,
     deviceID: readStorageSync<string>(STORAGE_KEYS.deviceID) || ''
   }
 }

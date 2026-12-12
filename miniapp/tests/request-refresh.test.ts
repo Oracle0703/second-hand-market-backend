@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { buyerStorageKeys as keys } from '../src/constants/buyer-storage'
 
 type RequestOptions = {
   url: string
@@ -34,7 +35,7 @@ async function loadRequestModule(
   const taro = {
     request,
     getStorageSync: vi.fn((key: string) => storage.get(key)),
-    setStorageSync: vi.fn((key: string, value: unknown) => storage.set(key, value)),
+    setStorageSync: vi.fn((key: string, value: unknown) => { storage.set(key, value) }),
     removeStorageSync: vi.fn((key: string) => storage.delete(key))
   }
   vi.stubGlobal('__DEV_MODE__', false)
@@ -88,8 +89,8 @@ describe('miniapp authenticated request refresh', () => {
     expect(refresh?.header.Authorization).toBeUndefined()
     expect(refresh?.header['X-Device-Id']).toMatch(/^dev_/)
     expect(calls[2].header.Authorization).toBe('Bearer new-access')
-    expect(storage.get('buyer_access_token')).toBe('new-access')
-    expect(storage.get('buyer_refresh_token')).toBe('new-refresh')
+    expect(storage.get(keys.access)).toBe('new-access')
+    expect(storage.get(keys.refresh)).toBe('new-refresh')
   })
 
   test('replays a POST once without changing its method, path, or body', async () => {
@@ -145,9 +146,9 @@ describe('miniapp authenticated request refresh', () => {
       throw new Error(`unexpected authorization: ${options.header.Authorization}`)
     })
     const { apiRequest } = await loadRequestModule(request, {
-      buyer_access_token: 'stored-access',
-      buyer_refresh_token: 'stored-refresh',
-      buyer_profile: { id: 9, buyer_no: 'B0009' }
+      [keys.access]: 'stored-access',
+      [keys.refresh]: 'stored-refresh',
+      [keys.profile]: { id: 9, buyer_no: 'B0009' }
     })
 
     await expect(
@@ -336,9 +337,9 @@ describe('miniapp authenticated request refresh', () => {
       refreshToken: '',
       profile: undefined
     })
-    expect(storage.has('buyer_access_token')).toBe(false)
-    expect(storage.has('buyer_refresh_token')).toBe(false)
-    expect(storage.has('buyer_profile')).toBe(false)
+    expect(storage.has(keys.access)).toBe(false)
+    expect(storage.has(keys.refresh)).toBe(false)
+    expect(storage.has(keys.profile)).toBe(false)
   })
 
   test('clears one failed refresh for all concurrent waiters', async () => {
@@ -373,9 +374,9 @@ describe('miniapp authenticated request refresh', () => {
     await expect(second).rejects.toBeInstanceOf(AuthExpiredError)
     expect(refreshCalls).toBe(1)
     expect(taro.removeStorageSync.mock.calls).toEqual([
-      ['buyer_access_token'],
-      ['buyer_refresh_token'],
-      ['buyer_profile']
+      [keys.access],
+      [keys.refresh],
+      [keys.profile]
     ])
   })
 
@@ -430,9 +431,9 @@ describe('miniapp authenticated request refresh', () => {
       refreshToken: 'old-refresh',
       profile
     })
-    expect(storage.get('buyer_access_token')).toBe('old-access')
-    expect(storage.get('buyer_refresh_token')).toBe('old-refresh')
-    expect(storage.get('buyer_profile')).toEqual(profile)
+    expect(storage.get(keys.access)).toBe('old-access')
+    expect(storage.get(keys.refresh)).toBe('old-refresh')
+    expect(storage.get(keys.profile)).toEqual(profile)
   })
 
   test('shares one transient refresh failure across concurrent waiters without clearing the session', async () => {
@@ -491,8 +492,8 @@ describe('miniapp authenticated request refresh', () => {
     ).resolves.toEqual({ recovered: true })
 
     expect(refreshCalls).toBe(2)
-    expect(storage.get('buyer_access_token')).toBe('new-access')
-    expect(storage.get('buyer_refresh_token')).toBe('new-refresh')
+    expect(storage.get(keys.access)).toBe('new-access')
+    expect(storage.get(keys.refresh)).toBe('new-refresh')
   })
 
   test('does not leave a stuck refresh flight when persisting refreshed tokens fails', async () => {
@@ -522,7 +523,7 @@ describe('miniapp authenticated request refresh', () => {
       apiRequest<{ recovered: boolean }>({ method: 'GET', path: '/buyer/favorites' })
     ).resolves.toEqual({ recovered: true })
     expect(refreshCalls).toBe(2)
-    expect(storage.get('buyer_access_token')).toBe('replacement-next-access')
+    expect(storage.get(keys.access)).toBe('replacement-next-access')
   })
 
   test('clears stale credentials without calling refresh when no refresh token exists', async () => {
@@ -538,8 +539,8 @@ describe('miniapp authenticated request refresh', () => {
 
     expect(requestCalls(request).filter((call) => call.url.endsWith('/buyer/auth/refresh'))).toHaveLength(0)
     expect(useSessionStore.getState().accessToken).toBe('')
-    expect(storage.has('buyer_access_token')).toBe(false)
-    expect(storage.has('buyer_profile')).toBe(false)
+    expect(storage.has(keys.access)).toBe(false)
+    expect(storage.has(keys.profile)).toBe(false)
   })
 
   test.each([
@@ -652,9 +653,9 @@ describe('miniapp authenticated request refresh', () => {
       refreshToken: 'other-refresh',
       profile: replacementProfile
     })
-    expect(storage.get('buyer_access_token')).toBe('other-access')
-    expect(storage.get('buyer_refresh_token')).toBe('other-refresh')
-    expect(storage.get('buyer_profile')).toEqual(replacementProfile)
+    expect(storage.get(keys.access)).toBe('other-access')
+    expect(storage.get(keys.refresh)).toBe('other-refresh')
+    expect(storage.get(keys.profile)).toEqual(replacementProfile)
   })
 
   test.each([
@@ -696,9 +697,9 @@ describe('miniapp authenticated request refresh', () => {
       refreshToken: 'shared-refresh',
       profile: replacementProfile
     })
-    expect(storage.get('buyer_access_token')).toBe('replacement-access')
-    expect(storage.get('buyer_refresh_token')).toBe('shared-refresh')
-    expect(storage.get('buyer_profile')).toEqual(replacementProfile)
+    expect(storage.get(keys.access)).toBe('replacement-access')
+    expect(storage.get(keys.refresh)).toBe('shared-refresh')
+    expect(storage.get(keys.profile)).toEqual(replacementProfile)
   })
 
   test('does not replay under a session synchronously replaced by a store subscriber', async () => {

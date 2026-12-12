@@ -9,9 +9,12 @@
   },
   "scripts": {
     "dev:weapp": "taro build --type weapp --watch",
-    "build:weapp": "NODE_ENV=production taro build --type weapp",
+    "build:weapp": "node config/build.cjs weapp",
+    "release:weapp": "node config/build.cjs weapp --release",
     "dev:tt": "taro build --type tt --watch",
-    "build:tt": "NODE_ENV=production taro build --type tt",
+    "build:tt": "node config/build.cjs tt",
+    "release:tt": "node config/build.cjs tt --release",
+    "typecheck": "tsc --noEmit --skipLibCheck",
     "test": "vitest run"
   },
   "dependencies": {
@@ -32,6 +35,7 @@
     "@tarojs/webpack5-runner": "3.6.34",
     "@types/node": "^22.18.8",
     "@types/react": "^18.3.24",
+    "@types/react-dom": "^18.3.7",
     "babel-preset-taro": "3.6.34",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"

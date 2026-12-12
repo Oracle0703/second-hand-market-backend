@@ -3,6 +3,7 @@ package tests
 import (
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 
 	"second-hand-market-backend/backend/internal/app"
@@ -62,6 +63,111 @@ func TestProductStockAdjustmentIncreaseAndDecrease(t *testing.T) {
 	}
 	if len(movements) != 2 {
 		t.Fatalf("expected 2 stock movements, got %d", len(movements))
+	}
+}
+
+func TestProductEditPreservesConcurrentStockAdjustment(t *testing.T) {
+	srv := newTestServer(t)
+	token := approvedMerchantTokenForStockAdjustment(t, srv, "stock_edit")
+	productID := createDraftProduct(t, srv, token)
+	path := fmt.Sprintf("/api/v1/merchant/products/%d", productID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	adjustment := requestJSON(t, srv.Router, http.MethodPost, path+"/stock-adjustments", map[string]interface{}{
+		"adjustment_type": "DECREASE", "quantity": 1, "reason": "盘点减少",
+	}, headers)
+	if adjustment.Code != 0 || numToUint64(adjustment.Data["stock_after"]) != 0 {
+		t.Fatalf("decrease stock to zero: %+v", adjustment)
+	}
+
+	edit := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"title": "仅改标题"}, headers)
+	if edit.Code != 0 {
+		t.Fatalf("edit title: %+v", edit)
+	}
+	sameZero := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"title": "仅改标题", "stock": 0}, headers)
+	if sameZero.Code != 0 {
+		t.Fatalf("unchanged zero stock on legacy form: %+v", sameZero)
+	}
+	mixed := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"title": "过期表单", "stock": 1}, headers)
+	if mixed.HTTPStatus != http.StatusConflict || mixed.Code != 10010 {
+		t.Fatalf("legacy form must not overwrite adjusted stock: %+v", mixed)
+	}
+	stale := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{
+		"title": "过期编辑", "stock": 3, "expected_stock": 1,
+	}, headers)
+	if stale.HTTPStatus != http.StatusConflict || stale.Code != 10010 {
+		t.Fatalf("stale stock edit must conflict: %+v", stale)
+	}
+	var product model.Product
+	if err := srv.DB.First(&product, productID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if product.Title != "仅改标题" || product.Stock != 0 {
+		t.Fatalf("stale edit overwrote product: title=%s stock=%d", product.Title, product.Stock)
+	}
+	current := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"stock": 3, "expected_stock": 0}, headers)
+	if current.Code != 0 {
+		t.Fatalf("restock with correct expectation: %+v", current)
+	}
+	staleZero := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"stock": 4, "expected_stock": 0}, headers)
+	if staleZero.HTTPStatus != http.StatusConflict || staleZero.Code != 10010 {
+		t.Fatalf("expected_stock=0 must guard against stale writes: %+v", staleZero)
+	}
+	bad := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"stock": 4, "expected_stock": -1}, headers)
+	if bad.HTTPStatus != http.StatusBadRequest || bad.Code != 10001 {
+		t.Fatalf("negative expected stock must fail validation: %+v", bad)
+	}
+	legacy := requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{"stock": 2}, headers)
+	if legacy.Code != 0 {
+		t.Fatalf("legacy stock edit: %+v", legacy)
+	}
+	if err := srv.DB.First(&product, productID).Error; err != nil || product.Stock != 2 {
+		t.Fatalf("stock-only edit did not persist: %v, stock=%d", err, product.Stock)
+	}
+}
+
+func TestConcurrentProductEditsRejectStaleStock(t *testing.T) {
+	srv := newTestServer(t)
+	token := approvedMerchantTokenForStockAdjustment(t, srv, "stock_race")
+	productID := createDraftProduct(t, srv, token)
+	path := fmt.Sprintf("/api/v1/merchant/products/%d", productID)
+	headers := map[string]string{"Authorization": "Bearer " + token}
+	// SQLite has no SELECT FOR UPDATE. Serialize writers, while both HTTP
+	// requests start with the same snapshot of the stock shown in the form.
+	db, err := srv.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	start := make(chan struct{})
+	var results [2]apiResp
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			results[i] = requestJSON(t, srv.Router, http.MethodPut, path, map[string]interface{}{
+				"title": fmt.Sprintf("商品-%d", i), "stock": i + 2, "expected_stock": 1,
+			}, headers)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	winner := 0
+	if results[1].Code == 0 {
+		winner = 1
+	}
+	loser := results[1-winner]
+	if results[winner].HTTPStatus != http.StatusOK || results[winner].Code != 0 ||
+		loser.HTTPStatus != http.StatusConflict || loser.Code != 10010 {
+		t.Fatalf("want one success and one conflict: %+v", results)
+	}
+	var got model.Product
+	if err := srv.DB.First(&got, productID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Stock != winner+2 || got.Title != fmt.Sprintf("商品-%d", winner) {
+		t.Fatalf("inconsistent winning edit: %q, stock=%d", got.Title, got.Stock)
 	}
 }
 

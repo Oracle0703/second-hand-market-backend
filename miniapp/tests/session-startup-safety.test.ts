@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { buyerStorageKeys } from '../src/constants/buyer-storage'
 
 describe('session 启动安全性', () => {
   afterEach(() => {
@@ -25,7 +26,7 @@ describe('session 启动安全性', () => {
     const deviceID = session.ensureDeviceID()
 
     expect(deviceID).toMatch(/^dev_/)
-    expect(taroMock.getStorageSync).toHaveBeenCalledWith('buyer_device_id')
-    expect(taroMock.setStorageSync).toHaveBeenCalledWith('buyer_device_id', deviceID)
+    expect(taroMock.getStorageSync).toHaveBeenCalledWith(buyerStorageKeys.deviceID)
+    expect(taroMock.setStorageSync).toHaveBeenCalledWith(buyerStorageKeys.deviceID, deviceID)
   })
 })
