@@ -201,7 +201,7 @@ export default function HomePage() {
               void promptAndCallStore(PAGE, 'home_store_phone')
             }}
           >
-            拨打电话
+            <Text className="home-location-btn-text">拨打电话</Text>
           </Button>
           {storeGuideVideoConfigured ? (
             <Button
@@ -212,7 +212,7 @@ export default function HomePage() {
                 handleOpenStoreGuide()
               }}
             >
-              视频导航
+              <Text className="home-location-btn-text">视频导航</Text>
             </Button>
           ) : null}
           <Button
@@ -222,8 +222,8 @@ export default function HomePage() {
               event.stopPropagation()
               void handleOpenLocation()
             }}
-            >
-              {locationConfigured ? '导航去店' : '待配置'}
+          >
+            <Text className="home-location-btn-text">{locationConfigured ? '导航去店' : '待配置'}</Text>
           </Button>
         </View>
       </View>
