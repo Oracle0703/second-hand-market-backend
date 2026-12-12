@@ -1,17 +1,11 @@
-declare const __API_BASE_URL__: string
-
-const DEFAULT_API_BASE_URL = 'https://market.meaningful.ink/api/v1'
-
-function runtimeAPIBaseURL(): string {
-  return (typeof __API_BASE_URL__ === 'string' && __API_BASE_URL__.trim()) || DEFAULT_API_BASE_URL
-}
+import { buyerTarget } from '../constants/buyer-target'
 
 function httpOrigin(rawURL: string): string {
   const match = rawURL.trim().match(/^(https?:\/\/[^/?#]+)/i)
   return match?.[1] ?? ''
 }
 
-export function resolveAssetURL(rawURL?: string | null, apiBaseURL = runtimeAPIBaseURL()): string {
+export function resolveAssetURL(rawURL?: string | null, apiBaseURL = buyerTarget.apiBaseURL): string {
   const url = String(rawURL ?? '').trim()
   if (!url) return ''
   if (/^(?:https?:\/\/|data:image\/|blob:|wxfile:\/\/|ttfile:\/\/|\/\/)/i.test(url)) return url

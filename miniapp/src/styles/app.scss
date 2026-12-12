@@ -1,3 +1,5 @@
+@use './store-card';
+
 page {
   background: linear-gradient(160deg, #f3f8f6 0%, #eef4f5 55%, #f9f7f2 100%);
   color: #17342d;
@@ -188,99 +190,6 @@ page {
   align-items: baseline;
   justify-content: space-between;
   margin-bottom: 18rpx;
-}
-
-.home-location-card {
-  display: flex;
-  flex-direction: column;
-  gap: 20rpx;
-  margin-bottom: 24rpx;
-  padding: 24rpx 26rpx;
-  border-radius: 24rpx;
-  background: linear-gradient(140deg, rgba(255, 255, 255, 0.96), rgba(242, 248, 245, 0.96));
-  box-shadow: 0 12rpx 30rpx rgba(23, 52, 45, 0.08);
-}
-
-.home-location-card-pending {
-  opacity: 0.9;
-}
-
-.home-location-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-
-.home-location-label {
-  font-size: 22rpx;
-  color: #6f7c77;
-  letter-spacing: 2rpx;
-}
-
-.home-location-name {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #18352e;
-}
-
-.home-location-address {
-  font-size: 24rpx;
-  line-height: 1.6;
-  color: #50605a;
-}
-
-.home-location-actions {
-  display: flex;
-  gap: 16rpx;
-  width: 100%;
-}
-
-// 仅覆盖微信 wx-button[size=mini] 的布局，保留原有字号。
-.home-location-actions .home-location-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1.2;
-  padding: 0;
-}
-
-.home-location-btn {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  box-sizing: border-box;
-  height: 72rpx;
-  text-align: center;
-  border: none;
-  border-radius: 999rpx;
-  font-size: 24rpx;
-  font-weight: 600;
-}
-
-.home-location-btn-text {
-  display: block;
-  text-align: center;
-}
-
-.home-location-btn::after {
-  border: none;
-}
-
-.home-location-btn-primary {
-  background: #1d5a4a;
-  color: #fff;
-}
-
-.home-location-btn-secondary {
-  background: #edf4f1;
-  color: #1d5a4a;
-}
-
-.home-location-card-pending .home-location-btn-primary {
-  background: #d9e3df;
-  color: #66746e;
 }
 
 .store-guide-page {

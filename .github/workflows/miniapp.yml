@@ -1,6 +1,10 @@
 name: Miniapp validation
 
 on:
+  pull_request:
+    paths:
+      - 'miniapp/**'
+      - '.github/workflows/miniapp.yml'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +26,9 @@ jobs:
       - name: Install dependencies
         working-directory: miniapp
         run: npm ci
+      - name: Check project types
+        working-directory: miniapp
+        run: npm run typecheck
       - name: Unit and query lifecycle tests
         working-directory: miniapp
         run: npm test -- --maxWorkers=2 --minWorkers=1

@@ -181,3 +181,6 @@ backend/uploads/
 # Browser test reports (synthetic fixtures only)
 /frontend/playwright-report/
 /frontend/test-results/
+
+# Local release targets for buyer miniapps
+/miniapp/.release.local.json

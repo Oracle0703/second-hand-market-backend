@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   PageContainer,
-  ProCard,
   ProForm,
   ProFormDigit,
   ProFormSelect,
@@ -10,13 +9,13 @@ import {
   ProFormTextArea,
   type ProFormInstance
 } from '@ant-design/pro-components'
-import { Alert, Button, Image, Space, Typography, message } from 'antd'
+import { Alert, Button, message } from 'antd'
 import { useNavigate, useParams } from 'react-router-dom'
 import { getStatusText, PRODUCT_CONDITION_META, PRODUCT_STATUS_META, type ProductCondition, type ProductStatus } from '@/constants/status'
 import { api } from '@/services/api'
-import { normalizeImageMIME, validateImageFileForUpload } from '@/utils/imageMime'
 import { centToYuanNumber, yuanToCent } from '@/utils/price'
 import { resolveAssetURL } from '@/utils/url'
+import { ProductImageCard, useProductImages } from './components/ProductImageCard'
 
 const conditionOptions: ProductCondition[] = ['LIKE_NEW', 'GOOD', 'FAIR', 'POOR']
 
@@ -45,25 +44,21 @@ type ProductEditValues = {
   category_id?: number
 }
 
-type EditableImage = {
-  fileID: number
-  previewURL: string
-  fileName: string
-  isLocal: boolean
-}
-
 export function EditPage() {
   const { productId = '' } = useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const formRef = useRef<ProFormInstance<ProductEditValues>>()
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const imageItemsRef = useRef<EditableImage[]>([])
+  const imageField = useProductImages('product-edit')
+  const { images: imageItems, setImages: setImageItems } = imageField
   const [parentId, setParentID] = useState<number | ''>('')
-  const [imageItems, setImageItems] = useState<EditableImage[]>([])
 
   const detail = useQuery({
-    queryKey: ['product-detail', productId],
+    // 编辑页独立获取原始版本，离开即丢弃，避免详情缓存或后台刷新覆盖草稿。
+    queryKey: ['product-edit', productId],
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: async () => (await api.productDetail(productId)).data.data.product as ProductDetail
   })
 
@@ -80,14 +75,6 @@ export function EditPage() {
     retry: 1
   })
 
-  const releaseLocalPreviews = (items: EditableImage[]) => {
-    items.forEach((item) => {
-      if (item.isLocal && item.previewURL) {
-        URL.revokeObjectURL(item.previewURL)
-      }
-    })
-  }
-
   useEffect(() => {
     if (!detail.data) return
     const selectedCategoryID = Number(detail.data.category_id)
@@ -103,14 +90,10 @@ export function EditPage() {
     const remoteImages = (detail.data.images ?? []).map((fileID, index) => ({
       fileID,
       previewURL: resolveAssetURL(detail.data.image_urls?.[index]),
-      fileName: `image-${fileID}`,
-      isLocal: false
+      fileName: `image-${fileID}`
     }))
-    setImageItems((prev) => {
-      releaseLocalPreviews(prev)
-      return remoteImages
-    })
-  }, [detail.data])
+    setImageItems(remoteImages)
+  }, [detail.data, setImageItems])
 
   useEffect(() => {
     if (!detail.data) return
@@ -135,6 +118,10 @@ export function EditPage() {
         throw new Error('至少保留一张图片')
       }
       const imageIDs = imageItems.map((item) => item.fileID)
+      const originalImages = detail.data?.images ?? []
+      const imagesChanged = imageIDs.length !== originalImages.length ||
+        imageIDs.some((id, index) => id !== originalImages[index])
+      const imageUpdate = imagesChanged ? { image_file_ids: imageIDs } : {}
       if (canEditAll) {
         if (!values.category_id) {
           throw new Error('请选择二级分类')
@@ -148,7 +135,13 @@ export function EditPage() {
         }
         const originalPriceCent = hasOriginalPriceInput ? yuanToCent(values.original_price_yuan) : undefined
         const originalPriceChanged = originalPriceCent !== undefined && originalPriceCent !== detail.data?.original_price_cent
-        if (Number(values.stock) <= 0) {
+        const stock = Number(values.stock)
+        const originalStock = detail.data?.stock
+        const stockChanged = stock !== (originalStock ?? 1)
+        if (stockChanged && originalStock == null) {
+          throw new Error('未获取到原库存，请刷新页面核对后再保存')
+        }
+        if (stockChanged && (!Number.isInteger(stock) || stock <= 0)) {
           throw new Error('库存数量必须大于0')
         }
         return api.updateProduct(productId, {
@@ -157,14 +150,14 @@ export function EditPage() {
           category_id: values.category_id,
           price_cent: yuanToCent(values.price_yuan),
           ...(originalPriceChanged ? { original_price_cent: originalPriceCent } : {}),
-          stock: Math.max(1, Math.floor(Number(values.stock))),
+          ...(stockChanged ? { stock, expected_stock: originalStock } : {}),
           condition_level: values.condition_level,
-          image_file_ids: imageIDs
+          ...imageUpdate
         })
       }
       return api.updateProduct(productId, {
         description: values.description,
-        image_file_ids: imageIDs
+        ...imageUpdate
       })
     },
     onSuccess: async () => {
@@ -172,99 +165,11 @@ export function EditPage() {
       await queryClient.invalidateQueries({ queryKey: ['product-detail', productId] })
       await queryClient.invalidateQueries({ queryKey: ['merchant-products'] })
       navigate(`/merchant/products/${productId}`)
-    },
-    onError: (err) => {
-      message.error((err as Error).message)
-    }
-  })
-
-  const uploadMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const mimeType = normalizeImageMIME(file)
-      const presign = await api.presign({
-        biz_type: 'PRODUCT_IMAGE',
-        file_name: file.name || `product-edit-${Date.now()}.jpg`,
-        file_size: file.size,
-        mime_type: mimeType
-      })
-      const formData = new FormData()
-      formData.append('file_id', String(presign.data.data.file_id))
-      formData.append('object_key', String(presign.data.data.object_key))
-      formData.append('file', file)
-      await api.uploadFile(formData)
-      return presign.data.data.file_id as number
-    },
-    onSuccess: (fileID, file) => {
-      const previewURL = URL.createObjectURL(file)
-      setImageItems((prev) => {
-        if (prev.length >= 5) {
-          URL.revokeObjectURL(previewURL)
-          return prev
-        }
-        return [...prev, { fileID, previewURL, fileName: file.name || `image-${fileID}`, isLocal: true }]
-      })
-      message.success(`已添加图片：${file.name || `file_id=${fileID}`}`)
-    },
-    onError: (err) => {
-      message.error((err as Error).message)
     }
   })
 
   const onFinish = async (values: ProductEditValues) => {
-    if (uploadMutation.isPending) {
-      message.info('图片上传中，请稍候再保存')
-      return false
-    }
-    if (updateMutation.isPending) {
-      return false
-    }
-    await updateMutation.mutateAsync(values)
-    return true
-  }
-
-  const onSelectImage = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!canEditDescImages) {
-      message.error('当前状态不可编辑图片')
-      return
-    }
-    if (uploadMutation.isPending || updateMutation.isPending) {
-      message.info('当前有操作正在进行，请稍候')
-      return
-    }
-    if (imageItems.length >= 5) {
-      message.error('最多上传5张图片')
-      return
-    }
-    const invalidReason = validateImageFileForUpload(file)
-    if (invalidReason) {
-      message.error(invalidReason)
-      return
-    }
-    uploadMutation.mutate(file)
-  }
-
-  useEffect(() => {
-    imageItemsRef.current = imageItems
-  }, [imageItems])
-
-  useEffect(() => {
-    return () => {
-      releaseLocalPreviews(imageItemsRef.current)
-    }
-  }, [])
-
-  const removeImage = (fileID: number) => {
-    if (!canEditDescImages || uploadMutation.isPending || updateMutation.isPending) return
-    setImageItems((prev) => {
-      const current = prev.find((item) => item.fileID === fileID)
-      if (current?.isLocal) {
-        URL.revokeObjectURL(current.previewURL)
-      }
-      return prev.filter((item) => item.fileID !== fileID)
-    })
+    return imageField.runExclusive(() => updateMutation.mutateAsync(values))
   }
 
   const level2Options = useMemo(() => {
@@ -276,7 +181,7 @@ export function EditPage() {
   if (detail.isLoading) return <p>加载中...</p>
   if (detail.error) return <p className="error">{(detail.error as Error).message}</p>
   const backToDetail = () => {
-    if (uploadMutation.isPending || updateMutation.isPending) {
+    if (imageField.isBusy()) {
       message.info('当前有操作正在进行，请稍候')
       return
     }
@@ -289,77 +194,14 @@ export function EditPage() {
       subTitle={`当前状态: ${getStatusText(PRODUCT_STATUS_META, status)}`}
       onBack={backToDetail}
       extra={[
-        <Button key="cancel-top" onClick={backToDetail}>
+        <Button key="cancel-top" disabled={imageField.busy} onClick={backToDetail}>
           取消
         </Button>
       ]}
     >
       {!canEditDescImages ? <Alert type="warning" showIcon message="该状态下不可编辑商品" style={{ marginBottom: 16 }} /> : null}
 
-      <ProCard title="图片" style={{ marginBottom: 16 }}>
-        <Space wrap>
-          {imageItems.length > 0 ? (
-            imageItems.map((item) => (
-              <div key={item.fileID} style={{ width: 120 }}>
-                {item.previewURL ? (
-                  <Image
-                    width={120}
-                    height={120}
-                    src={item.previewURL}
-                    alt={item.fileName}
-                    style={{ objectFit: 'cover', borderRadius: 8 }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 120,
-                      height: 120,
-                      borderRadius: 8,
-                      border: '1px solid #eee',
-                      background: '#fafafa',
-                      color: '#999',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 12
-                    }}
-                  >
-                    无预览
-                  </div>
-                )}
-                <div style={{ marginTop: 6, fontSize: 12, color: '#666', wordBreak: 'break-all' }}>file_id: {item.fileID}</div>
-                {canEditDescImages ? (
-                  <Button type="link" danger size="small" style={{ padding: 0 }} disabled={uploadMutation.isPending || updateMutation.isPending} onClick={() => removeImage(item.fileID)}>
-                    删除
-                  </Button>
-                ) : null}
-              </div>
-            ))
-          ) : (
-            <span>暂无图片</span>
-          )}
-        </Space>
-        <div style={{ marginTop: 12 }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
-            style={{ display: 'none' }}
-            onChange={onSelectImage}
-          />
-          <Button
-            type="dashed"
-            onClick={() => fileInputRef.current?.click()}
-            loading={uploadMutation.isPending}
-            disabled={!canEditDescImages || updateMutation.isPending}
-          >
-            选择并上传图片
-          </Button>
-          <div style={{ marginTop: 8 }}>
-            <Typography.Text type="secondary">支持 JPG、PNG、WebP、HEIC、HEIF，原图最大 40MB，服务端自动压缩。</Typography.Text>
-          </div>
-        </div>
-      </ProCard>
+      <ProductImageCard field={imageField} editable={canEditDescImages} />
 
       <ProForm<ProductEditValues>
         formRef={formRef}
@@ -369,12 +211,13 @@ export function EditPage() {
           searchConfig: {
             submitText: '保存'
           },
+          resetButtonProps: { disabled: imageField.busy },
           submitButtonProps: {
             loading: updateMutation.isPending,
-            disabled: !canEditDescImages || imageItems.length === 0 || uploadMutation.isPending
+            disabled: imageField.busy || !canEditDescImages || imageItems.length === 0
           },
           render: (_, dom) => [
-            <Button key="cancel-bottom" onClick={backToDetail}>
+            <Button key="cancel-bottom" disabled={imageField.busy} onClick={backToDetail}>
               取消
             </Button>,
             ...dom
@@ -402,7 +245,7 @@ export function EditPage() {
         <ProFormDigit
           name="stock"
           label="库存数量"
-          min={1}
+          min={detail.data?.stock === 0 ? 0 : 1}
           disabled={!canEditAll}
           fieldProps={{ precision: 0, step: 1 }}
           rules={[{ required: true, message: '请输入库存数量' }]}

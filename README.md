@@ -74,6 +74,7 @@
 | 变量 | 示例 | 说明 |
 | --- | --- | --- |
 | `TARO_APP_API_BASE_URL` | `http://localhost:8080/api/v1` | 小程序 API 地址（真机不能用 localhost） |
+| `TARO_APP_MERCHANT_NO` | 本站商户编号 | 普通构建留空时使用后端配置的默认商户，发布候选必填 |
 
 生产网关约定：
 - 统一对外暴露 `/api/v1/*`，不要再额外挂一层 `/api`，否则会出现 `/api/api/v1/*`。
@@ -106,19 +107,51 @@ server {
 - `/uploads/*` 必须反向代理到后端；不要用 Nginx `alias`、CDN 或对象存储静态映射直接暴露 `FILE_UPLOAD_LOCAL_DIR`。
 - 如果线上当前存在 `/api/api/v1/*`，需要同步调整 Nginx 或网关规则后再重新发布前端和小程序。
 
-微信构建：
-```bash
-cd miniapp
-npm install
-npm run dev:weapp
+### 小程序构建与站点核对
+
+公开的门店资料、电话、导航视频和默认接口统一放在 `miniapp/src/constants/site.json`。修改后在 `miniapp` 下使用 Node 22.22.2、npm 10.9.7 执行 `npm ci`、`npm run typecheck` 和 `npm test`。涉及小程序的 PR 会自动检查类型、测试和双平台构建，不会上传。
+
+| 用途 | 微信 | 抖音 |
+| --- | --- | --- |
+| 本地开发 | `npm run dev:weapp` | `npm run dev:tt` |
+| 普通验证 | `npm run build:weapp` | `npm run build:tt` |
+| 普通验证的导入目录 | `miniapp/dist/weapp` | `miniapp/dist/tt` |
+| 发布候选 | `npm run release:weapp` | `npm run release:tt` |
+| 本次成功候选的摘要（相对 miniapp） | `dist/release-furniture-weapp.build.json` | `dist/release-furniture-tt.build.json` |
+
+两站保留各自的发布和回滚流程。普通验证沿用开发工程 AppID。发布候选需要在本机创建已被 Git 忽略的 `miniapp/.release.local.json`，将下列空值替换为核对过的商户编号和目标平台 AppID。用不到的平台可以留空。不要填写 AppSecret。
+
+```json
+{
+  "site": "furniture",
+  "apiBaseURL": "https://market.meaningful.ink/api/v1",
+  "merchantNo": "",
+  "weapp": "",
+  "tt": ""
+}
 ```
 
-抖音构建：
+正式商户编号和 AppID 以负责人核对的绑定为准。构建只检查本地配置一致性，无法证明平台归属。未配置统计环境变量时，独立统计关闭。若启用统计，需同时提供 `TARO_APP_ANALYTICS_ENDPOINT` 和 `TARO_APP_ANALYTICS_PROJECT_KEY`，并在本机发布绑定中增加 `analytics` 对象。其 `endpoint` 为确认过的本站完整采集地址，`projectKeySha256` 为本站写入标识去掉首尾空白后按 UTF-8 计算的 SHA-256 小写十六进制值。从已核实的站点配置取得该值，不能用当前待检查的标识自行证明归属。
+
+每次发布候选构建都在独立临时目录完成。只在命令成功后，按输出的绝对路径或 `dist/release-furniture-平台.build.json` 的 `output` 字段导入新目录。摘要记录站点、平台、接口、商户、AppID、统计启用状态和 Git 版本，不记录项目写入标识。未提交的源码标为 `dirty`，源码归档的版本可能为空。构建失败时不要导入旧包、历史固定目录或临时目录。构建不会自动上传。
+
+首次升级需重新登录。设备标识、会话、资料和最近搜索按站点、完整 API 地址和商户编号隔离。来源不明的旧缓存保留但不自动迁移，旧设备下尚未合并的游客收藏和历史不会自动带到新目标。
+
+### 库存修改与升级顺序
+
+先升级 API，再部署对应管理端。编辑页只在库存改变时提交 `stock` 和读取时的 `expected_stock`（可为 0），冲突返回 HTTP 409 和业务码 10010，需刷新后重试。旧表单同时提交其他字段和不同的库存但没有原值时也会收到冲突。仅提交 `stock` 的旧调用保留兼容，不具备原值校验。盘点操作继续使用独立库存调整接口。
+
+### 两站共用模块
+
+门店卡片、商品分页、管理端商品图片上传和游客合并服务在家具仓维护，空调仓按版本同步。站点资料、业务页面、数据库迁移和部署配置保留在各站点。更新时从空调仓根目录执行下列命令，对照已审核的家具仓目录，核对变更并分别跑测试。
+
 ```bash
-cd miniapp
-npm install
-npm run dev:tt
+node scripts/shared-market.mjs --compare ../second-hand-market-backend
+node scripts/shared-market.mjs --sync ../second-hand-market-backend
+node scripts/shared-market.mjs
 ```
+
+第一条只读比较，第二条将清单内的文件复制到空调仓并更新校验值，第三条仅校验本仓。同步前若空调仓已有本地修改，工具会停止。替换失败会恢复本批旧文件和清单。若回滚时检测到并发编辑或进程被强制中断，先核对 `scripts/.shared-market-sync/` 下的备份和本地差异，确认恢复完毕后移走该目录，再运行只读校验。两站均可独立构建。
 
 ### 后端
 ```bash

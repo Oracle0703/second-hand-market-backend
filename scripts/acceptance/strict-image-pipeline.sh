@@ -84,12 +84,13 @@ test_log="$evidence_dir/go-test-$actual_sha.json"
 set +e
 (
   cd "$repo_root/backend"
+  # The opt-in analytics schema test requires its own MySQL fixture. Keep every image test mandatory.
   timeout --foreground "$command_timeout" env \
     -u DB_DRIVER \
     -u DB_DSN \
     STRICT_IMAGE_VIPS_INTEGRATION=1 \
     IMAGE_PROCESSOR_BIN=vips \
-    go test -json -count=1 ./internal/media ./tests
+    go test -json -count=1 -skip '^TestCustomAnalyticsExploreMySQL$' ./internal/media ./tests
 ) | tee "$test_log"
 test_pipeline_status=("${PIPESTATUS[@]}")
 set -e
@@ -125,7 +126,7 @@ required_tests=(
   "second-hand-market-backend/backend/tests|TestFileUploadReencodesAndServesCanonicalImages/png"
   "second-hand-market-backend/backend/tests|TestFileUploadRejectsDisguisedAndMalformedImages/html_declared_as_jpeg"
   "second-hand-market-backend/backend/tests|TestFileUploadRejectsDisguisedAndMalformedImages/truncated_jpeg"
-  "second-hand-market-backend/backend/tests|TestFileUploadRejectsReservedMIMEMismatch"
+  "second-hand-market-backend/backend/tests|TestProductUploadNormalizesSupportedInputToJPEG"
   "second-hand-market-backend/backend/tests|TestFileUploadRejectsInvalidProcessorContract/unsafe_output_extension"
   "second-hand-market-backend/backend/tests|TestFileUploadRejectsInvalidProcessorContract/output_MIME_differs_from_reservation"
   "second-hand-market-backend/backend/tests|TestPublicUploadHandlerBlocksExecutableAndMismatchedFiles"
@@ -183,6 +184,8 @@ miniapp_report="$evidence_dir/miniapp-vitest.json"
 run_logged frontend-test "$repo_root/frontend" npm test -- --reporter=json --outputFile="$frontend_report"
 run_logged frontend-build "$repo_root/frontend" npm run build
 run_logged miniapp-test "$repo_root/miniapp" npm test -- --pool=threads --maxWorkers=1 --minWorkers=1 --reporter=json --outputFile="$miniapp_report"
+export TARO_APP_API_BASE_URL="https://example.invalid/api/v1"
+export TARO_APP_MERCHANT_NO="ci-fixture"
 run_logged miniapp-build-weapp "$repo_root/miniapp" npm run build:weapp
 run_logged miniapp-build-tt "$repo_root/miniapp" npm run build:tt
 
@@ -197,7 +200,7 @@ node "$repo_root/scripts/acceptance/validate-vitest-report.mjs" \
   "$miniapp_report" \
   "tests/asset-url.test.ts::小程序图片地址解析 将后端 /uploads 路径绑定到 API 源站" \
   "tests/asset-url.test.ts::小程序图片地址解析 拒绝非图片或未知协议 javascript:alert(1)" \
-  "tests/config-api-base-url.test.ts::小程序 API 基址选择 显式传入 TARO_APP_API_BASE_URL 时优先使用覆盖值" ||
+  "tests/config-api-base-url.test.ts::小程序 API 基址选择 production 接受公开 HTTPS 覆盖且微信和抖音结果一致" ||
   fail "miniapp Vitest report validation failed"
 
 pass_count="$(

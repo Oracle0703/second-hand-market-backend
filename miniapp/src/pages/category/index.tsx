@@ -1,15 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@/libs/react-query'
-import Taro, { useDidShow, useReachBottom } from '@tarojs/taro'
+import Taro from '@tarojs/taro'
 import { Button, Image, Text, View } from '@tarojs/components'
+import { useBuyerProductList } from '@/hooks/useBuyerProductList'
 import { usePageExposure } from '@/hooks/usePageExposure'
 import { trackClick } from '@/services/analytics'
-import { BuyerProduct, fetchBuyerCategories, fetchBuyerProducts } from '../../services/buyer'
+import { fetchBuyerCategories } from '../../services/buyer'
 import { promptAndCallStore } from '../../utils/contact'
 import { centToYuanText } from '../../utils/price'
 import { resolveAssetURL } from '../../utils/url'
 
-const PAGE_SIZE = 10
 const PAGE = 'pages/category/index'
 
 function openProduct(id: number) {
@@ -17,31 +17,11 @@ function openProduct(id: number) {
   Taro.navigateTo({ url: `/pages/product/detail/index?id=${id}` })
 }
 
-function mergeProducts(current: BuyerProduct[], incoming: BuyerProduct[]): BuyerProduct[] {
-  const seen = new Set<number>()
-  return [...current, ...incoming].filter((item) => {
-    if (seen.has(item.id)) {
-      return false
-    }
-    seen.add(item.id)
-    return true
-  })
-}
-
 export default function CategoryPage() {
   usePageExposure(PAGE)
   const level1Query = useQuery({ queryKey: ['buyer-categories-l1'], queryFn: () => fetchBuyerCategories({ level: 1 }) })
   const [activeParentID, setActiveParentID] = useState<number | undefined>(undefined)
   const [selectedChildID, setSelectedChildID] = useState<number | undefined>(undefined)
-  const [items, setItems] = useState<BuyerProduct[]>([])
-  const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
-  const [loadingProducts, setLoadingProducts] = useState(false)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [productError, setProductError] = useState('')
-  const loadingProductsRef = useRef(false)
-  const requestKeyRef = useRef('')
-  const didShowRef = useRef(false)
 
   const topCategories = level1Query.data?.items || []
   const parentID = activeParentID || topCategories[0]?.id
@@ -57,53 +37,10 @@ export default function CategoryPage() {
     () => childCategories.find((cat) => cat.id === selectedChildID),
     [childCategories, selectedChildID]
   )
-  const hasMore = items.length < total
   const showingProducts = !!selectedChild
-
-  const loadProducts = async (targetPage: number, categoryID: number, replace = false) => {
-    if (!categoryID || (loadingProductsRef.current && !replace)) {
-      return
-    }
-
-    const requestKey = `${categoryID}:${targetPage}:${replace ? 'replace' : 'append'}`
-    requestKeyRef.current = requestKey
-    loadingProductsRef.current = true
-    setProductError('')
-
-    if (replace) {
-      setLoadingProducts(true)
-    } else {
-      setLoadingMore(true)
-    }
-
-    try {
-      const result = await fetchBuyerProducts({
-        page: targetPage,
-        page_size: PAGE_SIZE,
-        sort: 'latest',
-        category_id: categoryID
-      })
-
-      if (requestKeyRef.current !== requestKey) {
-        return
-      }
-
-      const nextItems = result.items || []
-      setPage(result.page || targetPage)
-      setTotal(result.total || 0)
-      setItems((prev) => (replace ? nextItems : mergeProducts(prev, nextItems)))
-    } catch (err) {
-      if (requestKeyRef.current === requestKey) {
-        setProductError(err instanceof Error ? err.message : '商品加载失败')
-      }
-    } finally {
-      if (requestKeyRef.current === requestKey) {
-        loadingProductsRef.current = false
-        setLoadingProducts(false)
-        setLoadingMore(false)
-      }
-    }
-  }
+  const {
+    items, total, loading: loadingProducts, loadingMore, error: productError, hasMore
+  } = useBuyerProductList(selectedChild?.id)
 
   useEffect(() => {
     if (!activeParentID && topCategories.length > 0) {
@@ -113,27 +50,7 @@ export default function CategoryPage() {
 
   useEffect(() => {
     setSelectedChildID(undefined)
-    setItems([])
-    setPage(1)
-    setTotal(0)
-    setProductError('')
   }, [parentID])
-
-  useDidShow(() => {
-    if (!didShowRef.current) {
-      didShowRef.current = true
-      return
-    }
-    if (selectedChild?.id) {
-      void loadProducts(1, selectedChild.id, true)
-    }
-  })
-
-  useReachBottom(() => {
-    if (selectedChild?.id && !loadingProductsRef.current && hasMore) {
-      void loadProducts(page + 1, selectedChild.id)
-    }
-  })
 
   return (
     <View className="page category-page">
@@ -179,10 +96,7 @@ export default function CategoryPage() {
                     <Text className="category-list-name">{cat.name}</Text>
                     <Text
                       className="category-list-link"
-                      onClick={() => {
-                        setSelectedChildID(cat.id)
-                        void loadProducts(1, cat.id, true)
-                      }}
+                      onClick={() => setSelectedChildID(cat.id)}
                     >
                       查看更多
                     </Text>

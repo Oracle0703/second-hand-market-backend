@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-const mockApiRequest = vi.fn(async () => ({}))
+const mockApiRequest = vi.fn(async (_options: unknown) => ({}))
 
 vi.mock('../src/services/request', () => ({
   apiRequest: (options: unknown) => mockApiRequest(options)
@@ -10,7 +10,7 @@ describe('buyer merchant scope', () => {
   beforeEach(() => {
     vi.resetModules()
     mockApiRequest.mockClear()
-    vi.stubGlobal('__MERCHANT_NO__', 'M20260815001')
+    vi.stubGlobal('__BUYER_TARGET__', encodeURIComponent(JSON.stringify({ merchantNo: 'M20260815001' })))
   })
 
   test('adds merchant_no to buyer GET request data', async () => {

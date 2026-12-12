@@ -118,7 +118,7 @@ async function renderPage(page: React.ReactElement) {
 
   await act(async () => {
     root.render(
-      React.createElement(QueryClientProvider, { client: queryClient }, page)
+      React.createElement(QueryClientProvider, { client: queryClient, children: page })
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
   })

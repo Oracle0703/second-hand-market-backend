@@ -1,8 +1,8 @@
 {
   "appid": "tt2d895b34b3e85ab501",
   "compileType": "miniprogram",
-  "projectName": "second-hand-buyer-miniapp",
-  "projectname": "second-hand-buyer-miniapp",
+  "projectName": "furniture-buyer",
+  "projectname": "furniture-buyer",
   "douyinProjectType": "native",
   "setting": {
     "es6": true,

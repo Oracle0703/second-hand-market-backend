@@ -14,7 +14,8 @@ const allowedPrivateInfos = new Set([
 
 describe('小程序隐私接口配置', () => {
   test('requiredPrivateInfos 使用微信要求的接口名', () => {
-    const requiredPrivateInfos = appConfig.requiredPrivateInfos ?? []
+    const config: typeof appConfig & { requiredPrivateInfos?: string[] } = appConfig
+    const requiredPrivateInfos = config.requiredPrivateInfos ?? []
 
     for (const info of requiredPrivateInfos) {
       expect(allowedPrivateInfos.has(info)).toBe(true)

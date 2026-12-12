@@ -35,5 +35,8 @@ export function apiErrorMessage(code: number, path?: string, fallback?: string) 
   }
   const uploadMessage = UPLOAD_ERROR_MESSAGES[path ?? '']?.[code]
   if (uploadMessage) return uploadMessage
+  if (code === 10010 && /^\/merchant\/products\/\d+$/.test(path ?? '')) {
+    return '库存已发生变化，请刷新页面核对后再保存'
+  }
   return ERROR_MESSAGES[code] ?? fallback ?? '请求失败，请稍后重试'
 }

@@ -1,3 +1,5 @@
+import site from './site.json'
+
 export type StoreLocation = {
   name: string
   address: string
@@ -11,16 +13,12 @@ export type StoreGuideVideo = {
   poster: string
 }
 
-export const STORE_LOCATION: StoreLocation = {
-  name: '德阳·瑞扬二手家具家电',
-  address: '广汉市兴业物资综合市场A区',
-  latitude: 30.998248443429098,
-  longitude: 104.30505350232124
-}
+export const STORE_LOCATION: StoreLocation = site.location
+export const STORE_TITLE = site.title || STORE_LOCATION.name
 
 export const STORE_GUIDE_VIDEO: StoreGuideVideo = {
   title: '到店导航视频',
-  url: 'https://market.meaningful.ink/assets/videos/store-guide.mp4',
+  url: site.videoURL,
   poster: ''
 }
 

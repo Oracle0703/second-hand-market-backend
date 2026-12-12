@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, test } from 'vitest'
 
-const appStyles = readFileSync(resolve(__dirname, '../src/styles/app.scss'), 'utf8')
+const appStyles = ['app', 'store-card']
+  .map((name) => readFileSync(resolve(__dirname, '../src/styles/' + name + '.scss'), 'utf8'))
+  .join('\n')
 
 function ruleBody(selector: string): string {
   const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

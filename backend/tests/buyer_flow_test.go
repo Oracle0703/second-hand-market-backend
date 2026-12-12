@@ -125,6 +125,32 @@ func TestBuyerMiniappLoginSupportsDouyinAndProviderIsolation(t *testing.T) {
 	}
 }
 
+func TestBuyerLatestBreaksTimestampTiesAcrossPages(t *testing.T) {
+	srv := newTestServer(t)
+	merchantID, username, password := registerMerchant(t, srv, "buyer_tie")
+	approveMerchant(t, srv, adminAccessToken(t, srv), merchantID)
+	token := str(merchantLogin(t, srv, username, password).Data["access_token"])
+	merchantNo := merchantNoByID(t, srv, merchantID)
+	first := createAndOnShelfProduct(t, srv, token)
+	second := createAndOnShelfProduct(t, srv, token)
+	// A descending access path can return equal timestamps in ascending ID order.
+	if err := srv.DB.Exec("CREATE INDEX test_latest ON products(merchant_id, status, updated_at DESC, id ASC)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.DB.Model(&model.Product{}).Where("id IN ?", []uint64{first, second}).
+		UpdateColumn("updated_at", time.Unix(1700000000, 0)).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []uint64{second, first} {
+		path := fmt.Sprintf("/api/v1/buyer/products?sort=latest&page=%d&page_size=1", i+1)
+		resp := requestJSON(t, srv.Router, http.MethodGet, withMerchantNo(path, merchantNo), nil, nil)
+		items, _ := resp.Data["items"].([]interface{})
+		if resp.Code != 0 || len(items) != 1 || numToUint64(items[0].(map[string]interface{})["id"]) != want {
+			t.Fatalf("page %d should contain product %d: %+v", i+1, want, resp)
+		}
+	}
+}
+
 func TestBuyerGuestProductsBrowse(t *testing.T) {
 	srv := newTestServer(t)
 	adminToken := adminAccessToken(t, srv)
@@ -559,6 +585,45 @@ func TestBuyerGuestMergeIdempotent(t *testing.T) {
 	merged2 := merge2.Data["merged"].(map[string]interface{})
 	if numToUint64(merged2["favorites_count"]) != 0 || numToUint64(merged2["histories_count"]) != 0 {
 		t.Fatalf("merge should be idempotent: %+v", merge2)
+	}
+
+	buyerHeaders := map[string]string{"Authorization": "Bearer " + buyerToken}
+	path := withMerchantNo(fmt.Sprintf("/api/v1/buyer/favorites/%d", productID), merchantNo)
+	if del := requestJSON(t, srv.Router, http.MethodDelete, path, nil, buyerHeaders); del.Code != 0 {
+		t.Fatalf("remove buyer favorite: %+v", del)
+	}
+	listPath := withMerchantNo("/api/v1/buyer/favorites", merchantNo)
+	add := requestJSON(t, srv.Router, http.MethodPost, listPath, map[string]interface{}{"product_id": productID}, guestHeaders)
+	if add.Code != 0 {
+		t.Fatalf("favorite again as guest: %+v", add)
+	}
+	var guest model.BuyerFavorite
+	if err := srv.DB.Where("device_id = ? AND product_id = ?", "dev-merge-001", productID).First(&guest).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !guest.IsActive || guest.MergeTargetBuyerID != nil || guest.MergedAt != nil {
+		t.Fatal("reactivated guest favorite retained old merge metadata")
+	}
+	// Reproduce an already reactivated row written by an older server.
+	if err := srv.DB.Model(&guest).Updates(map[string]interface{}{"merge_target_buyer_id": 1, "merged_at": time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	merge3 := requestJSON(t, srv.Router, http.MethodPost, "/api/v1/buyer/guest/merge", map[string]interface{}{"device_id": "dev-merge-001"}, buyerHeaders)
+	if merge3.Code != 0 || numToUint64(merge3.Data["merged"].(map[string]interface{})["favorites_count"]) != 1 {
+		t.Fatalf("reactivated favorite was not merged: %+v", merge3)
+	}
+	for _, tc := range []struct {
+		headers map[string]string
+		want    uint64
+	}{{buyerHeaders, 1}, {guestHeaders, 0}} {
+		list := requestJSON(t, srv.Router, http.MethodGet, listPath, nil, tc.headers)
+		if list.Code != 0 || numToUint64(list.Data["total"]) != tc.want {
+			t.Fatalf("expected %d favorites after repeated merge: %+v", tc.want, list)
+		}
+	}
+	replay := requestJSON(t, srv.Router, http.MethodPost, "/api/v1/buyer/guest/merge", map[string]interface{}{"device_id": "dev-merge-001"}, buyerHeaders)
+	if replay.Code != 0 || numToUint64(replay.Data["merged"].(map[string]interface{})["favorites_count"]) != 0 {
+		t.Fatalf("reactivated favorite must only transfer once: %+v", replay)
 	}
 }
 

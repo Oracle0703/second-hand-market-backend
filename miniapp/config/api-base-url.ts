@@ -1,6 +1,7 @@
 import { BlockList, isIP } from 'node:net'
+import site from '../src/constants/site.json'
 
-const ProductionAPIBaseURL = 'https://market.meaningful.ink/api/v1'
+const ProductionAPIBaseURL = site.apiBaseURL
 const DevelopmentAPIBaseURL = 'http://127.0.0.1:8080/api/v1'
 
 type IPFamily = 'ipv4' | 'ipv6'

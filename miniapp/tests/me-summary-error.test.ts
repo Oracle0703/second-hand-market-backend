@@ -4,6 +4,7 @@ import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { buyerStorageKeys } from '../src/constants/buyer-storage'
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -70,7 +71,7 @@ afterEach(async () => {
 
 async function renderPage() {
   await act(async () => {
-    root.render(React.createElement(QueryClientProvider, { client: new QueryClient() }, React.createElement(MePage)))
+    root.render(React.createElement(QueryClientProvider, { client: new QueryClient(), children: React.createElement(MePage) }))
   })
 }
 
@@ -132,10 +133,10 @@ describe('我的页 summary 查询失败', () => {
   })
 
   test('先恢复存储中的身份，同一买家令牌轮换保留概要；切换账号后丢弃旧请求', async () => {
-    mocks.storage.set('buyer_device_id', 'device-1')
-    mocks.storage.set('buyer_access_token', 'access-A')
-    mocks.storage.set('buyer_refresh_token', 'refresh-A')
-    mocks.storage.set('buyer_profile', { id: 1, buyer_no: 'A' })
+    mocks.storage.set(buyerStorageKeys.deviceID, 'device-1')
+    mocks.storage.set(buyerStorageKeys.access, 'access-A')
+    mocks.storage.set(buyerStorageKeys.refresh, 'refresh-A')
+    mocks.storage.set(buyerStorageKeys.profile, { id: 1, buyer_no: 'A' })
     const buyerA = { is_login: true, profile: { nickname: '旧买家' }, counters: { favorites: 7, histories: 8 } }
     mocks.fetchSummary.mockImplementationOnce(async () => {
       expect(useSessionStore.getState().accessToken).toBe('access-A')

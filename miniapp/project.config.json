@@ -1,6 +1,7 @@
 {
-  "miniprogramRoot": "./",
-  "projectname": "second-hand-buyer-miniapp",
+  "miniprogramRoot": "dist/weapp/",
+  "srcMiniprogramRoot": "dist/weapp/",
+  "projectname": "furniture-buyer",
   "setting": {
     "es6": true,
     "postcss": true,

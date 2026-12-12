@@ -3,10 +3,7 @@ import { merchantNo, withMerchantPath } from './buyer'
 import { apiRequest } from './request'
 import { resolveTaroEnv } from '../utils/platform'
 import { createTracker, type Tracker } from '../vendor/event-analytics'
-
-declare const __API_BASE_URL__: string
-declare const __EVENT_ANALYTICS_ENDPOINT__: string
-declare const __EVENT_ANALYTICS_PROJECT_KEY__: string
+import { buyerTarget } from '../constants/buyer-target'
 
 export type ClickName = string
 export type AnalyticsProperties = Record<string, string | number | boolean>
@@ -46,12 +43,11 @@ let visible = true
 let externalTracker: Tracker | undefined
 
 function projectTracker() {
-  if (typeof __EVENT_ANALYTICS_ENDPOINT__ !== 'string' || !__EVENT_ANALYTICS_ENDPOINT__ ||
-      typeof __EVENT_ANALYTICS_PROJECT_KEY__ !== 'string' || !__EVENT_ANALYTICS_PROJECT_KEY__) return
+  if (!buyerTarget.analytics) return
   if (!externalTracker) {
     externalTracker = createTracker({
-      endpoint: __EVENT_ANALYTICS_ENDPOINT__,
-      projectKey: __EVENT_ANALYTICS_PROJECT_KEY__,
+      endpoint: buyerTarget.analytics.endpoint,
+      projectKey: buyerTarget.analytics.projectKey,
       platform: resolveTaroEnv(),
       runtime: Taro
     })
@@ -116,7 +112,7 @@ function restoreEvent(item: unknown, now: number): AnalyticsEvent | undefined {
 
 function queue(): AnalyticsEvent[] {
   if (pending) return pending
-  const api = typeof __API_BASE_URL__ === 'string' ? __API_BASE_URL__ : ''
+  const api = buyerTarget.apiBaseURL
   storageKey = `buyer_analytics_v1:${api}:${merchantNo()}:${resolveTaroEnv()}`
   try {
     const saved: unknown = Taro.getStorageSync(storageKey)

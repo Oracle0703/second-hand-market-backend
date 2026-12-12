@@ -1,6 +1,5 @@
 import { apiRequest } from './request'
-
-declare const __MERCHANT_NO__: string
+import { buyerTarget } from '../constants/buyer-target'
 
 type RawCategoryItem = {
   id?: number
@@ -65,7 +64,7 @@ export type BuyerIntent = {
 }
 
 export function merchantNo(): string {
-  return (typeof __MERCHANT_NO__ === 'string' && __MERCHANT_NO__.trim()) || ''
+  return buyerTarget.merchantNo
 }
 
 function withMerchantData(params: Record<string, unknown> = {}) {

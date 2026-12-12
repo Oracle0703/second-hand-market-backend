@@ -29,7 +29,7 @@ describe('小程序埋点队列', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.resetModules()
-    vi.stubGlobal('__MERCHANT_NO__', 'M_test')
+    vi.stubGlobal('__BUYER_TARGET__', encodeURIComponent(JSON.stringify({ merchantNo: 'M_test' })))
     env = 'weapp'
     storage.clear()
     currentInstance.mockReset()
@@ -83,8 +83,10 @@ describe('小程序埋点队列', () => {
   })
 
   it('配置独立平台时保留商户上报，并将商品编号和动态属性发送到项目专属队列', async () => {
-    vi.stubGlobal('__EVENT_ANALYTICS_ENDPOINT__', 'https://analytics.example.test/api/events')
-    vi.stubGlobal('__EVENT_ANALYTICS_PROJECT_KEY__', 'fixture_project')
+    vi.stubGlobal('__BUYER_TARGET__', encodeURIComponent(JSON.stringify({
+      merchantNo: 'M_test',
+      analytics: { endpoint: 'https://analytics.example.test/api/events', projectKey: 'fixture_project' }
+    })))
     externalRequest.mockImplementation(options => {
       options.success({ statusCode: 200, data: { data: { received: options.data.events.length, discarded: 0 } } })
     })
@@ -109,10 +111,10 @@ describe('小程序埋点队列', () => {
     await sdk.flushAnalytics()
     const first = request.mock.calls[0][0].data.events
     vi.resetModules()
-    vi.stubGlobal('__MERCHANT_NO__', 'another')
+    vi.stubGlobal('__BUYER_TARGET__', encodeURIComponent(JSON.stringify({ merchantNo: 'another' })))
     await (await load()).flushAnalytics()
     expect(request).toHaveBeenCalledTimes(1)
-    vi.stubGlobal('__MERCHANT_NO__', 'M_test')
+    vi.stubGlobal('__BUYER_TARGET__', encodeURIComponent(JSON.stringify({ merchantNo: 'M_test' })))
     vi.resetModules()
     const restarted = await load()
     restarted.resumeAnalytics()

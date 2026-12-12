@@ -71,6 +71,7 @@ type UpdateProductRequest struct {
 	OriginalPriceCent *int     `json:"original_price_cent"`
 	ConditionLevel    *string  `json:"condition_level" binding:"omitempty,oneof=LIKE_NEW GOOD FAIR POOR"`
 	Stock             *int     `json:"stock"`
+	ExpectedStock     *int     `json:"expected_stock" binding:"omitempty,gte=0"`
 	ImageFileIDs      []uint64 `json:"image_file_ids"`
 }
 
